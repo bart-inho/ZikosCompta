@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>Tableau de bord {{ year }}</h1>
+<h1>Tableau de bord <span class="muted">{{ year }}</span></h1>
 <div class="grid">
-  <div class="card kpi"><div class="l">Revenus encaissés</div><div class="v">{{ r.total_income|chf }}</div></div>
-  <div class="card kpi"><div class="l">Frais</div><div class="v">{{ r.total_costs|chf }}</div></div>
-  <div class="card kpi"><div class="l">Résultat</div><div class="v">{{ r.result|chf }}</div></div>
-  <div class="card kpi"><div class="l">Factures en attente</div><div class="v">{{ r.debtors|chf }}</div></div>
+  <div class="card kpi ok"><div class="l">Revenus encaissés</div><div class="v">{{ r.total_income|chf }} <small>CHF</small></div></div>
+  <div class="card kpi warn"><div class="l">Frais</div><div class="v">{{ r.total_costs|chf }} <small>CHF</small></div></div>
+  <div class="card kpi {{ 'ok' if r.result >= 0 else 'warn' }}"><div class="l">Résultat</div><div class="v">{{ r.result|chf }} <small>CHF</small></div></div>
+  <div class="card kpi amber"><div class="l">Factures en attente</div><div class="v">{{ r.debtors|chf }} <small>CHF</small></div></div>
 </div>
 <div class="actions">
   <a class="btn" href="{{ url_for('doc_edit', kind='facture') }}">+ Facture</a>

@@ -1,26 +1,54 @@
+{%- macro icon(name) -%}
+<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+{%- if name == 'home' %}<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>
+{%- elif name == 'invoice' %}<path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6M9 13h7M9 17h7"/>
+{%- elif name == 'quote' %}<path d="M4 4h16v12H8l-4 4z"/><path d="M8 9h8M8 12h5"/>
+{%- elif name == 'expense' %}<rect x="2" y="6" width="20" height="13" rx="2"/><path d="M2 10h20M6 15h4"/>
+{%- elif name == 'users' %}<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-4 3-6 7-6s7 2 7 6"/><path d="M16 4.5a3.5 3.5 0 010 7M22 20c0-3-2-5-5-5.7"/>
+{%- elif name == 'chart' %}<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>
+{%- elif name == 'gear' %}<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>
+{%- elif name == 'out' %}<path d="M9 21H4V3h5M16 17l5-5-5-5M21 12H9"/>
+{%- endif -%}
+</svg>
+{%- endmacro -%}
+{%- set ep = request.endpoint -%}
+{%- set kind = (request.view_args or {}).get('kind') -%}
 <!doctype html>
 <html lang="fr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>{% block title %}ZikosCompta{% endblock %}</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
 <body>
-<nav>
-  <a class="brand" href="{{ url_for('index') }}">🎷 ZikosCompta</a>
-  <a href="{{ url_for('doc_list', kind='facture') }}">Factures</a>
-  <a href="{{ url_for('doc_list', kind='devis') }}">Devis</a>
-  <a href="{{ url_for('expenses') }}">Frais</a>
-  <a href="{{ url_for('clients') }}">Clients</a>
-  <a href="{{ url_for('report') }}">Bilan</a>
-  <a href="{{ url_for('settings_page') }}">Réglages</a>
-  <form method="post" action="{{ url_for('logout') }}" class="inline" style="margin-left:auto"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="light small">Déconnexion</button></form>
-</nav>
+<div class="topbar">
+  <button type="button" class="light" data-toggle-nav aria-label="Menu">☰</button>
+  <a class="brand" href="{{ url_for('index') }}">ZikosCompta</a>
+</div>
+<div class="app">
+<aside class="side">
+  <a class="brand" href="{{ url_for('index') }}"><span class="logo">🎷</span>ZikosCompta</a>
+  <nav aria-label="Navigation principale">
+    <a href="{{ url_for('index') }}" class="{{ 'active' if ep == 'index' }}">{{ icon('home') }}Tableau de bord</a>
+    <a href="{{ url_for('doc_list', kind='facture') }}" class="{{ 'active' if kind == 'facture' }}">{{ icon('invoice') }}Factures</a>
+    <a href="{{ url_for('doc_list', kind='devis') }}" class="{{ 'active' if kind == 'devis' }}">{{ icon('quote') }}Devis</a>
+    <a href="{{ url_for('expenses') }}" class="{{ 'active' if ep in ('expenses', 'expense_edit') }}">{{ icon('expense') }}Frais</a>
+    <a href="{{ url_for('clients') }}" class="{{ 'active' if ep in ('clients', 'client_edit') }}">{{ icon('users') }}Clients</a>
+    <a href="{{ url_for('report') }}" class="{{ 'active' if ep == 'report' }}">{{ icon('chart') }}Bilan</a>
+    <a href="{{ url_for('settings_page') }}" class="{{ 'active' if ep == 'settings_page' }}">{{ icon('gear') }}Réglages</a>
+  </nav>
+  <div class="spacer"></div>
+  <form method="post" action="{{ url_for('logout') }}" class="logout"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button>{{ icon('out') }}Déconnexion</button></form>
+</aside>
+<div class="content">
 <main>
-  {% for m in get_flashed_messages() %}<div class="flash">{{ m }}</div>{% endfor %}
+  {% for m in get_flashed_messages() %}<div class="flash" role="status">{{ m }}</div>{% endfor %}
   {% block content %}{% endblock %}
 </main>
+</div>
+</div>
 </body>
 </html>

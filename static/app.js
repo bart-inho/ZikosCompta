@@ -1,6 +1,8 @@
 // JS externe (la CSP interdit les scripts et gestionnaires inline)
 document.addEventListener('click', e => {
   const el = e.target;
+  if (el.closest('[data-toggle-nav]')) { document.body.classList.toggle('nav-open'); return; }
+  if (document.body.classList.contains('nav-open') && !el.closest('.side')) document.body.classList.remove('nav-open');
   const conf = el.closest('[data-confirm]');
   if (conf && !confirm(conf.dataset.confirm)) { e.preventDefault(); return; }
   if (el.closest('[data-print]')) { print(); return; }

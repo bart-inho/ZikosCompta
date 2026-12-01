@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>{{ 'Modifier' if d else 'Nouveau' }} {{ kind }} {{ d.number if d and d.number }}</h1>
+<h1>{{ 'Modifier la facture' if d and kind == 'facture' else 'Modifier le devis' if d else 'Nouvelle facture' if kind == 'facture' else 'Nouveau devis' }} {{ d.number if d and d.number }}</h1>
 <form method="post" class="card"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="row">
     <div style="flex:3"><label>Client</label>

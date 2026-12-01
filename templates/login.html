@@ -6,8 +6,8 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-<main style="max-width:380px;margin:12vh auto">
-  <h1>🎷 ZikosCompta</h1>
+<main class="auth"><div class="box">
+  <div class="brand"><span class="logo">🎷</span>ZikosCompta</div>
   {% if error %}<div class="flash">{{ error }}</div>{% endif %}
   <form method="post" class="card" autocomplete="on">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -19,5 +19,5 @@
     <input name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="20">
     <p><button>Se connecter</button></p>
   </form>
-</main>
+</div></main>
 </body></html>
