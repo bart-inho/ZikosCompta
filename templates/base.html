@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}ZikosCompta{% endblock %}</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
 <body>
 <nav>
@@ -15,6 +16,7 @@
   <a href="{{ url_for('clients') }}">Clients</a>
   <a href="{{ url_for('report') }}">Bilan</a>
   <a href="{{ url_for('settings_page') }}">Réglages</a>
+  <form method="post" action="{{ url_for('logout') }}" class="inline" style="margin-left:auto"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="light small">Déconnexion</button></form>
 </nav>
 <main>
   {% for m in get_flashed_messages() %}<div class="flash">{{ m }}</div>{% endfor %}

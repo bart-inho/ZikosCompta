@@ -18,7 +18,7 @@
   <a class="btn light" target="_blank" href="{{ url_for('doc_print', did=d.id) }}">🖨 Aperçu / PDF</a>
   {% if d.status not in ('payee',) %}<a class="btn light" href="{{ url_for('doc_edit', did=d.id) }}">✏ Modifier</a>{% endif %}
 
-  {% macro act(a, label, cls='') %}<form method="post" action="{{ url_for('doc_action', did=d.id) }}" class="inline">
+  {% macro act(a, label, cls='') %}<form method="post" action="{{ url_for('doc_action', did=d.id) }}" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="action" value="{{ a }}"><button class="{{ cls }}">{{ label }}</button></form>{% endmacro %}
 
   {% if d.status == 'brouillon' %}
@@ -26,7 +26,7 @@
     {{ act('supprimer', 'Supprimer le brouillon', 'danger') }}
   {% endif %}
   {% if d.kind == 'facture' and d.status == 'envoyee' %}
-    <form method="post" action="{{ url_for('doc_action', did=d.id) }}" class="inline actions" style="margin:0">
+    <form method="post" action="{{ url_for('doc_action', did=d.id) }}" class="inline actions" style="margin:0"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="action" value="payee">
       <div><label>Payée le</label><input type="date" name="paid_date" value="{{ today }}"></div>
       <button class="ok">✔ Marquer payée → compta</button></form>

@@ -24,3 +24,42 @@ desktop.ini
 .vscode/
 .idea/
 .claude/settings.local.json
+
+# --- Secrets, clés, certificats ---
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+secrets/
+secret_key*
+instance/
+
+# --- Sauvegardes, dumps, archives (peuvent contenir la base) ---
+*.bak
+*.backup
+*.dump
+*.sql
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.gpg
+backups/
+
+# --- Documents bureautiques / exports comptables ---
+*.xlsx
+*.xls
+*.ods
+*.docx
+*.doc
+*.odt
+*.json.bak
+
+# --- Logs et caches ---
+*.log
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

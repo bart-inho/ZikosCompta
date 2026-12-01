@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>{{ 'Modifier' if d else 'Nouveau' }} {{ kind }} {{ d.number if d and d.number }}</h1>
-<form method="post" class="card">
+<form method="post" class="card"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="row">
     <div style="flex:3"><label>Client</label>
       <select name="client_id" required>
@@ -29,32 +29,13 @@
       <td><input name="l_price" type="number" step="0.05" value="{{ l.unit_price if l }}"></td>
       <td><select name="l_cat">{% for k, v in LINE_CATS.items() %}<option value="{{ k }}" {{ 'selected' if l and l.category == k }}>{{ v }}</option>{% endfor %}</select></td>
       <td class="n lt"></td>
-      <td><button type="button" class="light small" onclick="delRow(this)">✕</button></td>
+      <td><button type="button" class="light small" data-del-row>✕</button></td>
     </tr>
     {% endfor %}
-    <tr><td colspan="4"><button type="button" class="light small" onclick="addRow()">+ ligne</button>
+    <tr><td colspan="4"><button type="button" class="light small" data-add-row>+ ligne</button>
       <span class="muted">Astuce : « Défraiement » pour CFF, per diem, carburant refacturés.</span></td>
       <td class="n tot" id="total"></td><td></td></tr>
   </table>
   <p><button>Enregistrer</button></p>
 </form>
-<script>
-const tbl = document.getElementById('lines');
-function rows() { return [...tbl.querySelectorAll('tr')].filter(r => r.querySelector('[name=l_desc]')); }
-function recalc() {
-  let t = 0;
-  rows().forEach(r => {
-    const v = (+r.querySelector('[name=l_qty]').value || 0) * (+r.querySelector('[name=l_price]').value || 0);
-    r.querySelector('.lt').textContent = v.toFixed(2); t += v;
-  });
-  document.getElementById('total').textContent = t.toFixed(2);
-}
-function addRow() {
-  const rs = rows(), n = rs[rs.length - 1].cloneNode(true);
-  n.querySelectorAll('input').forEach(i => i.value = i.name === 'l_qty' ? 1 : '');
-  rs[rs.length - 1].after(n); recalc();
-}
-function delRow(b) { if (rows().length > 1) b.closest('tr').remove(); recalc(); }
-tbl.addEventListener('input', recalc); recalc();
-</script>
 {% endblock %}

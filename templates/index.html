@@ -18,7 +18,7 @@
 <table>
 <tr><th>N°</th><th>Client</th><th>Motif</th><th>Échéance</th><th class="n">Montant</th></tr>
 {% for d in open_inv %}
-<tr class="click" onclick="location='{{ url_for('doc_view', did=d.id) }}'">
+<tr class="click" data-href="{{ url_for('doc_view', did=d.id) }}">
   <td>{{ d.number }}</td><td>{{ d.cname }}</td><td>{{ d.title }}</td>
   <td class="{{ 'late' if d.late }}">{{ d.due_date|dch }}</td><td class="n">{{ d.total|chf }}</td></tr>
 {% endfor %}

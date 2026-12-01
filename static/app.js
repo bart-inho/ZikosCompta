@@ -1,0 +1,34 @@
+// JS externe (la CSP interdit les scripts et gestionnaires inline)
+document.addEventListener('click', e => {
+  const el = e.target;
+  const conf = el.closest('[data-confirm]');
+  if (conf && !confirm(conf.dataset.confirm)) { e.preventDefault(); return; }
+  if (el.closest('[data-print]')) { print(); return; }
+  if (el.closest('[data-add-row]')) { addRow(); return; }
+  const del = el.closest('[data-del-row]');
+  if (del) { delRow(del); return; }
+  const row = el.closest('tr[data-href]');
+  if (row && !el.closest('a,button,input,select')) location.href = row.dataset.href;
+});
+document.addEventListener('change', e => {
+  if (e.target.matches('select[data-autosubmit]')) e.target.form.submit();
+});
+
+// Éditeur de positions (formulaire facture / devis)
+const tbl = document.getElementById('lines');
+function rows() { return [...tbl.querySelectorAll('tr')].filter(r => r.querySelector('[name=l_desc]')); }
+function recalc() {
+  let t = 0;
+  rows().forEach(r => {
+    const v = (+r.querySelector('[name=l_qty]').value || 0) * (+r.querySelector('[name=l_price]').value || 0);
+    r.querySelector('.lt').textContent = v.toFixed(2); t += v;
+  });
+  document.getElementById('total').textContent = t.toFixed(2);
+}
+function addRow() {
+  const rs = rows(), n = rs[rs.length - 1].cloneNode(true);
+  n.querySelectorAll('input').forEach(i => i.value = i.name === 'l_qty' ? 1 : '');
+  rs[rs.length - 1].after(n); recalc();
+}
+function delRow(b) { if (rows().length > 1) b.closest('tr').remove(); recalc(); }
+if (tbl) { tbl.addEventListener('input', recalc); recalc(); }

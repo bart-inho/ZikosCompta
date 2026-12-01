@@ -12,12 +12,12 @@ tr.sub td { font-weight:bold; border-top:.3mm solid #000; } tr.big td { font-wei
 .noprint { position:fixed; top:10px; right:10px; display:flex; gap:8px; }
 .noprint * { font-size:14px; padding:6px 10px; }
 @media print { .noprint { display:none; } body { margin:0; } }
-</style></head>
+</style><script src="{{ url_for('static', filename='app.js') }}" defer></script></head>
 <body>
 <div class="noprint">
-  <form><select name="year" onchange="this.form.submit()">
+  <form><select name="year" data-autosubmit>
     {% for y in range(today[:4]|int + 1, 2024, -1) %}<option {{ 'selected' if y == r.year }}>{{ y }}</option>{% endfor %}</select></form>
-  <button onclick="print()">🖨 Imprimer / PDF</button>
+  <button data-print>🖨 Imprimer / PDF</button>
   <a href="{{ url_for('index') }}">← retour</a>
 </div>
 

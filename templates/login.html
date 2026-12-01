@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Connexion – ZikosCompta</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<main style="max-width:380px;margin:12vh auto">
+  <h1>🎷 ZikosCompta</h1>
+  {% if error %}<div class="flash">{{ error }}</div>{% endif %}
+  <form method="post" class="card" autocomplete="on">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Utilisateur</label>
+    <input name="username" autocomplete="username" required autofocus maxlength="80">
+    <label>Mot de passe</label>
+    <input name="password" type="password" autocomplete="current-password" required maxlength="200">
+    <label>Code à 6 chiffres (ou code de secours)</label>
+    <input name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="20">
+    <p><button>Se connecter</button></p>
+  </form>
+</main>
+</body></html>

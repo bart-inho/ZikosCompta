@@ -10,14 +10,15 @@ import segno
 from flask import (Flask, abort, g, redirect, render_template, request,
                    send_from_directory, url_for, flash)
 from markupsafe import Markup
-from werkzeug.utils import secure_filename
+
+import security
 
 BASE = os.environ.get("ZIKOS_HOME") or os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE, "data", "zikos.db")
+DATA_DIR = os.path.dirname(DB_PATH)
 RECEIPTS = os.path.join(BASE, "justificatifs")
 
 app = Flask(__name__)
-app.secret_key = "zikos-local"
 
 # Catégories volontairement simples
 LINE_CATS = {"prestation": "Prestation (revenu)", "defraiement": "Défraiement / frais refacturés"}
@@ -80,15 +81,23 @@ def close_db(_):
         d.close()
 
 
+security.init_app(app, DATA_DIR, db)
+
+
 def init_db():
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+    os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(RECEIPTS, exist_ok=True)
     con = sqlite3.connect(DB_PATH)
     con.executescript(SCHEMA)
+    security.ensure_schema(con)
     for k, v in DEFAULT_SETTINGS.items():
         con.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (k, v))
     con.commit()
     con.close()
+    try:  # lecture réservée au propriétaire (sans effet sous Windows)
+        os.chmod(DB_PATH, 0o600)
+    except OSError:
+        pass
 
 
 def settings():
@@ -161,7 +170,7 @@ def client_edit(cid=None):
         else:
             db().execute("INSERT INTO clients (name,contact,street,house_no,zip,city,country,email) VALUES (?,?,?,?,?,?,?,?)", vals)
         db().commit()
-        return redirect(request.args.get("next") or url_for("clients"))
+        return redirect(security.safe_next(request.args.get("next")) or url_for("clients"))
     return render_template("client_form.html", c=c)
 
 
@@ -181,6 +190,8 @@ def doc_list(kind):
 @app.route("/doc/<int:did>/edit", methods=["GET", "POST"])
 def doc_edit(kind=None, did=None):
     d = db().execute("SELECT * FROM documents WHERE id=?", (did,)).fetchone() if did else None
+    if not d and kind not in ("facture", "devis"):
+        abort(404)
     if d:
         kind = d["kind"]
         if d["status"] == "payee":
@@ -201,6 +212,8 @@ def doc_edit(kind=None, did=None):
         for desc, qty, price, cat in zip(f.getlist("l_desc"), f.getlist("l_qty"), f.getlist("l_price"), f.getlist("l_cat")):
             if not desc.strip():
                 continue
+            if cat not in LINE_CATS:
+                raise ValueError("catégorie")
             pos += 1
             db().execute("INSERT INTO lines (doc_id,pos,description,qty,unit_price,category) VALUES (?,?,?,?,?,?)",
                          (did, pos, desc.strip(), float(qty or 1), float(price or 0), cat))
@@ -289,7 +302,8 @@ def qr_payload(s, c, d, total):
         "", "", "", "", "", "", "",
         f"{total:.2f}", "CHF",
     ]
-    if c and g_("name"):
+    # Débiteur seulement si l'adresse est complète (sinon QR invalide pour la banque : le payeur la saisit lui-même)
+    if c and g_("name") and g_("zip") and g_("city"):
         lines += ["S", g_("name")[:70], g_("street")[:70], g_("house_no")[:16], g_("zip")[:16], g_("city")[:35], g_("country") or "CH"]
     else:
         lines += ["", "", "", "", "", "", ""]
@@ -332,17 +346,18 @@ def expense_edit(eid=None):
             db().commit()
             flash("Frais supprimé (le justificatif reste dans le dossier).")
             return redirect(url_for("expenses"))
+        if f["category"] not in EXPENSE_CATS:
+            raise ValueError("catégorie")
+        datetime.strptime(f["exp_date"], "%Y-%m-%d")
         number = e["number"] if e else f"B-{next_number('next_expense'):03d}"
         receipt = e["receipt"] if e else None
         file = request.files.get("receipt")
         if file and file.filename:
-            y, m = f["exp_date"][:4], f["exp_date"][5:7]
-            folder = os.path.join(RECEIPTS, y, m)
-            os.makedirs(folder, exist_ok=True)
-            ext = os.path.splitext(file.filename)[1].lower()
-            base = secure_filename(f"{f['exp_date']}_{number}_{f['description'][:40]}") or number
-            receipt = f"{y}/{m}/{base}{ext}"
-            file.save(os.path.join(RECEIPTS, receipt))
+            try:
+                receipt = security.save_receipt(file, f["exp_date"], number, f["description"], RECEIPTS)
+            except ValueError as err:
+                flash(str(err))
+                return render_template("expense_form.html", e=e), 400
         vals = (number, f["exp_date"], f["description"].strip(), f["category"], float(f["amount"]), receipt)
         if e:
             db().execute("UPDATE expenses SET number=?,exp_date=?,description=?,category=?,amount=?,receipt=? WHERE id=?", vals + (eid,))
@@ -356,7 +371,7 @@ def expense_edit(eid=None):
 
 @app.route("/justificatifs/<path:p>")
 def receipt(p):
-    return send_from_directory(RECEIPTS, p)
+    return send_from_directory(RECEIPTS, p, as_attachment=False)
 
 
 # ---------------------------------------------------------------- Rapports
@@ -403,6 +418,8 @@ def settings_page():
     if request.method == "POST":
         for k in DEFAULT_SETTINGS:
             if k in request.form:
+                if k in ("payment_days", "next_invoice", "next_quote", "next_expense"):
+                    int(request.form[k])  # doit être un entier
                 db().execute("UPDATE settings SET value=? WHERE key=?", (request.form[k].strip(), k))
         if request.form.get("year"):
             db().execute("INSERT INTO years VALUES (?,?) ON CONFLICT(year) DO UPDATE SET opening_bank=excluded.opening_bank",

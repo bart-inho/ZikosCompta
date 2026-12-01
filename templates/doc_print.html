@@ -30,9 +30,9 @@ table.pos tr.total td { font-weight:bold; border-top:.3mm solid #000; border-bot
 .pay .left { width:51mm; } .pay svg { width:46mm; height:46mm; display:block; } .pay .amt { margin-top:5mm; }
 .noprint { position:fixed; top:10px; right:10px; }
 .noprint button { font-size:14px; padding:8px 14px; cursor:pointer; }
-</style></head>
+</style><script src="{{ url_for('static', filename='app.js') }}" defer></script></head>
 <body>
-<div class="noprint"><button onclick="print()">🖨 Imprimer / Enregistrer en PDF</button></div>
+<div class="noprint"><button data-print>🖨 Imprimer / Enregistrer en PDF</button></div>
 <div class="page">
   <div class="sender">{{ s.name }}, {{ s.street }} {{ s.house_no }}, {{ s.zip }} {{ s.city }}</div>
   {% if c %}<div class="addr">{{ c.name }}<br>{% if c.contact %}{{ c.contact }}<br>{% endif %}{{ c.street }} {{ c.house_no }}<br>{{ c.zip }} {{ c.city }}</div>{% endif %}

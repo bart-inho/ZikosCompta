@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>{{ 'Frais ' ~ e.number if e else 'Nouveau frais' }}</h1>
-<form method="post" enctype="multipart/form-data" class="card">
+<form method="post" enctype="multipart/form-data" class="card"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="row">
     <div><label>Date</label><input type="date" name="exp_date" required value="{{ e.exp_date if e else today }}"></div>
     <div><label>Montant CHF</label><input type="number" step="0.01" name="amount" required value="{{ e.amount if e }}" autofocus></div>
@@ -15,7 +15,7 @@
   <p class="actions">
     <button>Enregistrer</button>
     {% if not e %}<button name="again" value="1" class="light">Enregistrer + nouveau</button>{% endif %}
-    {% if e %}<button name="delete" value="1" class="danger" formnovalidate onclick="return confirm('Supprimer ce frais ?')">Supprimer</button>{% endif %}
+    {% if e %}<button name="delete" value="1" class="danger" formnovalidate data-confirm="Supprimer ce frais ?">Supprimer</button>{% endif %}
   </p>
 </form>
 {% endblock %}

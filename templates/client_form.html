@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>{{ 'Modifier' if c else 'Nouveau' }} client</h1>
-<form method="post" class="card">
+<form method="post" class="card"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <label>Nom / organisation *</label><input name="name" required value="{{ c.name if c }}">
   <label>Contact / c/o (optionnel, affiché sous le nom)</label><input name="contact" value="{{ c.contact if c }}">
   <div class="row">
