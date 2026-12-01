@@ -33,7 +33,10 @@
   <a class="brand" href="{{ url_for('index') }}"><span class="logo">🎷</span>ZikosCompta</a>
   <nav aria-label="Navigation principale">
     <a href="{{ url_for('index') }}" class="{{ 'active' if ep == 'index' }}">{{ icon('home') }}Tableau de bord</a>
-    <a href="{{ url_for('doc_list', kind='facture') }}" class="{{ 'active' if kind == 'facture' }}">{{ icon('invoice') }}Factures</a>
+    <div class="navrow">
+      <a href="{{ url_for('doc_list', kind='facture') }}" class="{{ 'active' if kind == 'facture' }}">{{ icon('invoice') }}Factures</a>
+      <a href="{{ url_for('doc_edit', kind='facture') }}" class="plus" title="Nouvelle facture" aria-label="Nouvelle facture">+</a>
+    </div>
     <a href="{{ url_for('doc_list', kind='devis') }}" class="{{ 'active' if kind == 'devis' }}">{{ icon('quote') }}Devis</a>
     <a href="{{ url_for('expenses') }}" class="{{ 'active' if ep in ('expenses', 'expense_edit') }}">{{ icon('expense') }}Frais</a>
     <a href="{{ url_for('clients') }}" class="{{ 'active' if ep in ('clients', 'client_edit') }}">{{ icon('users') }}Clients</a>
