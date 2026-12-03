@@ -23,7 +23,8 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
-.claude/settings.local.json
+# Outils locaux (réglages et skills de Claude Code)
+.claude/
 
 # --- Secrets, clés, certificats ---
 .env.*

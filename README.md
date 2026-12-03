@@ -78,5 +78,13 @@ garde son mot de passe et son code 2FA en local.
 
 ## Soutenir le projet
 
-ZikosCompta est gratuit et open source. Un don aide à payer le serveur et le nom de domaine.
-<!-- Ajouter ici le lien de don (Ko-fi, Liberapay, TWINT…) -->
+ZikosCompta est gratuit et open source. Un don aide à payer le serveur et le nom de domaine :
+[paypal.me/bartanhorn](https://paypal.me/bartanhorn)
+
+## Licence
+
+[GNU AGPL-3.0](LICENSE). Tu peux utiliser, modifier et redistribuer ZikosCompta. Si tu distribues une version
+modifiée ou la proposes en ligne, tu dois publier son code sous la même licence.
+
+ZikosCompta aide à tenir sa comptabilité mais ne remplace pas un conseil fiscal : en cas de doute, fais relire
+tes comptes par une fiduciaire.
