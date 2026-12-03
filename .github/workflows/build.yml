@@ -1,0 +1,48 @@
+# Compile l'application pour macOS, Windows et Linux.
+# Pousser un tag (ex. git tag v1.0.0 && git push origin v1.0.0) publie une Release avec les 3 fichiers.
+# Lancement manuel possible (onglet Actions) : les fichiers sont alors dans les « artifacts » du run.
+name: build
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            asset: ZikosCompta-macOS.zip
+          - os: windows-latest
+            asset: ZikosCompta-Windows.zip
+          - os: ubuntu-latest
+            asset: ZikosCompta-Linux.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt -r requirements-build.txt
+      - run: python build.py
+      - name: Archive (macOS)
+        if: runner.os == 'macOS'
+        run: ditto -c -k --keepParent dist/ZikosCompta.app ${{ matrix.asset }}
+      - name: Archive (Windows)
+        if: runner.os == 'Windows'
+        run: Compress-Archive -Path dist/ZikosCompta.exe -DestinationPath ${{ matrix.asset }}
+      - name: Archive (Linux)
+        if: runner.os == 'Linux'
+        run: tar -czf ${{ matrix.asset }} -C dist ZikosCompta
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: ${{ matrix.asset }}

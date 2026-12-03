@@ -126,6 +126,8 @@ textarea { min-height:76px; resize:vertical; }
 .auth .qr svg { width:200px; height:200px; border-radius:8px; }
 .auth code, .auth .codes { word-break:break-all; font-family:ui-monospace,Menlo,monospace; }
 .auth .codes { background:var(--surface-2); border:1px solid var(--line); border-radius:8px; padding:10px 14px; line-height:1.7; }
+.auth .profiles form { margin:0 0 8px; }
+.auth .profiles button { margin:0; justify-content:flex-start; }
 .auth a.btn { width:100%; justify-content:center; padding:11px; text-decoration:none; }
 
 /* ---------- téléphone / tablette ---------- */

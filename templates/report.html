@@ -1,15 +1,19 @@
 <!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
 <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
-<title>Bilan et compte de résultat {{ r.year }}</title>
+<title>Comptabilité {{ r.year }} – {{ s.name }}</title>
 <style>
 @page { size:A4; margin:18mm; }
 body { font-family: Arial, Helvetica, sans-serif; font-size:10.5pt; max-width:180mm; margin:20px auto; color:#000; }
-h1 { font-size:16pt; margin-bottom:2mm; } h2 { font-size:12pt; margin-top:10mm; border-bottom:.4mm solid #000; padding-bottom:1mm; }
-table { width:100%; border-collapse:collapse; } td { padding:1.4mm 0; } td.n { text-align:right; white-space:nowrap; }
+h1 { font-size:16pt; margin-bottom:2mm; } h2 { font-size:12pt; margin-top:9mm; border-bottom:.4mm solid #000; padding-bottom:1mm; break-after:avoid; }
+table { width:100%; border-collapse:collapse; } td, th { padding:1.2mm 1mm 1.2mm 0; vertical-align:top; } td.n, th.n { text-align:right; white-space:nowrap; }
+th { text-align:left; font-size:9pt; border-bottom:.3mm solid #000; }
+table.list td { border-bottom:.2mm solid #999; font-size:9.5pt; } table.list tr { break-inside:avoid; }
 tr.sub td { font-weight:bold; border-top:.3mm solid #000; } tr.big td { font-weight:bold; border-top:.3mm solid #000; border-bottom:.6mm double #000; }
-.muted { color:#555; font-size:9pt; }
+.muted { color:#444; font-size:9pt; }
 .cols { display:flex; gap:10mm; } .cols > div { flex:1; }
+.sign { display:flex; gap:10mm; margin-top:14mm; break-inside:avoid; } .sign > div { flex:1; border-top:.3mm solid #000; padding-top:1.5mm; font-size:9pt; }
+.annex { break-before:page; }
 .noprint { position:fixed; top:10px; right:10px; display:flex; gap:8px; }
 .noprint * { font-size:14px; padding:6px 10px; }
 @media print { .noprint { display:none; } body { margin:0; } }
@@ -22,37 +26,86 @@ tr.sub td { font-weight:bold; border-top:.3mm solid #000; } tr.big td { font-wei
   <a href="{{ url_for('index') }}">← retour</a>
 </div>
 
-<h1>Comptes annuels {{ r.year }}</h1>
-<div>{{ s.name }}, {{ s.street }} {{ s.house_no }}, {{ s.zip }} {{ s.city }} — activité indépendante (musicien)</div>
-<div class="muted">Période du 01.01.{{ r.year }} au 31.12.{{ r.year }} · comptabilité de caisse · édité le {{ printed|dch }}</div>
+<h1>Activité indépendante – comptes {{ r.year }}</h1>
+<div>{{ s.name }}, {{ s.street }} {{ s.house_no }}, {{ s.zip }} {{ s.city }} — musicien·ne indépendant·e</div>
+<div class="muted">Période du 01.01.{{ r.year }} au 31.12.{{ r.year }} · comptabilité simplifiée (art. 957 al. 2 CO), principe d'encaissement
+  · {{ "compte bancaire privé utilisé aussi pour l'activité" if r.mixed else 'compte bancaire séparé' }} · édité le {{ printed|dch }}</div>
 
-<h2>Compte de résultat</h2>
+<h2>1. Recettes et dépenses</h2>
 <table>
-  <tr><td colspan="2"><b>Revenus</b></td></tr>
+  <tr><td colspan="2"><b>Recettes encaissées</b></td></tr>
   {% for k, v in r.income.items() %}<tr><td>&nbsp;&nbsp;{{ LINE_CATS[k] }}</td><td class="n">{{ v|chf }}</td></tr>{% endfor %}
-  <tr class="sub"><td>Total revenus</td><td class="n">{{ r.total_income|chf }}</td></tr>
-  <tr><td colspan="2"><br><b>Charges</b></td></tr>
+  <tr class="sub"><td>Total recettes</td><td class="n">{{ r.total_income|chf }}</td></tr>
+  <tr><td colspan="2"><br><b>Dépenses</b></td></tr>
   {% for k, v in r.costs.items() if v %}<tr><td>&nbsp;&nbsp;{{ EXPENSE_CATS[k] }}</td><td class="n">{{ v|chf }}</td></tr>{% endfor %}
-  <tr class="sub"><td>Total charges</td><td class="n">{{ r.total_costs|chf }}</td></tr>
+  <tr class="sub"><td>Total dépenses</td><td class="n">{{ r.total_costs|chf }}</td></tr>
   <tr class="big"><td>{{ 'Bénéfice' if r.result >= 0 else 'Perte' }} de l'exercice</td><td class="n">{{ r.result|chf }}</td></tr>
 </table>
+<p class="muted">Détail ligne par ligne en annexe. Matériel durable acheté en {{ r.year }} ({{ r.invest|chf }} CHF) : porté à l'actif, pas dans les dépenses.</p>
 
-<h2>Bilan au 31.12.{{ r.year }}</h2>
+<h2>2. État des actifs et des passifs au 31.12.{{ r.year }}</h2>
 <div class="cols">
   <div><table>
     <tr><td colspan="2"><b>Actifs</b></td></tr>
-    <tr><td>Banque</td><td class="n">{{ r.bank|chf }}</td></tr>
+    {% if not r.mixed %}<tr><td>Banque (compte de l'activité){% if r.bank_estimated %} *{% endif %}</td><td class="n">{{ r.bank|chf }}</td></tr>{% endif %}
     <tr><td>Matériel / équipement</td><td class="n">{{ r.equipment|chf }}</td></tr>
     <tr class="big"><td>Total actifs</td><td class="n">{{ r.total_assets|chf }}</td></tr>
   </table></div>
   <div><table>
     <tr><td colspan="2"><b>Passifs</b></td></tr>
-    <tr><td>Capital propre au 01.01.</td><td class="n">{{ r.capital|chf }}</td></tr>
-    <tr><td>Résultat de l'exercice</td><td class="n">{{ r.result|chf }}</td></tr>
-    <tr class="big"><td>Total passifs</td><td class="n">{{ r.total_liab|chf }}</td></tr>
+    <tr><td>Dettes de l'activité</td><td class="n">{{ 0|chf }}</td></tr>
+    <tr><td>Capital propre au 31.12.</td><td class="n">{{ r.capital_end|chf }}</td></tr>
+    <tr class="big"><td>Total passifs</td><td class="n">{{ r.capital_end|chf }}</td></tr>
   </table></div>
 </div>
-<p class="muted">Investissements en matériel durable {{ r.year }} : {{ r.invest|chf }} CHF (portés à l'actif, non amortis).<br>
-Factures émises non encaissées au 31.12. (pour info, hors comptes) : {{ r.debtors|chf }} CHF.<br>
-Banque calculée = solde d'ouverture {{ r.opening|chf }} + revenus − charges − investissements.</p>
+<p class="muted">
+  {% if r.mixed %}L'activité n'a pas de compte bancaire propre : les encaissements et les paiements passent par le compte privé,
+  déclaré avec la fortune privée.<br>{% endif %}
+  {% if r.bank_estimated %}* Solde au 31.12 non saisi dans Réglages : solde calculé, sans prélèvements privés.<br>{% endif %}
+  Les dépenses sont enregistrées à leur paiement : aucune facture fournisseur ouverte au 31.12.<br>
+  Matériel porté à l'actif au prix d'achat, sans amortissement.</p>
+
+<h2>3. Prélèvements et apports privés {{ r.year }}</h2>
+<table>
+  <tr><td>Capital propre au 01.01.{{ r.year }}</td><td class="n">{{ r.capital_start|chf }}</td></tr>
+  <tr><td>+ {{ 'Bénéfice' if r.result >= 0 else 'Perte' }} de l'exercice</td><td class="n">{{ r.result|chf }}</td></tr>
+  <tr><td>+ Apports privés{% if r.mixed %} (dépenses et matériel payés avec l'argent privé){% endif %}</td><td class="n">{{ r.contributions|chf }}</td></tr>
+  <tr><td>− Prélèvements privés{% if r.mixed %} (recettes encaissées sur le compte privé){% else %} (montants sortis vers le privé){% endif %}</td><td class="n">{{ r.withdrawals|chf }}</td></tr>
+  <tr class="big"><td>Capital propre au 31.12.{{ r.year }}</td><td class="n">{{ r.capital_end|chf }}</td></tr>
+</table>
+{% if not r.mixed %}<p class="muted">Prélèvements nets = solde au 01.01 ({{ r.bank_start|chf }}) + recettes − dépenses − matériel − solde au 31.12 ({{ r.bank|chf }}).</p>{% endif %}
+
+<h2>4. Débiteurs au 31.12.{{ r.year }}</h2>
+{% if r.debtor_rows %}
+<table class="list">
+  <tr><th>Facture</th><th>Date</th><th>Client</th><th>Objet</th><th class="n">CHF</th></tr>
+  {% for d in r.debtor_rows %}<tr><td>{{ d.number }}</td><td>{{ d.doc_date|dch }}</td><td>{{ d.cname or '' }}</td><td>{{ d.title or '' }}</td><td class="n">{{ d.total|chf }}</td></tr>{% endfor %}
+  <tr class="sub"><td colspan="4">Total des factures ouvertes</td><td class="n">{{ r.debtors|chf }}</td></tr>
+</table>
+<p class="muted">Principe d'encaissement : ces montants seront comptés en recettes l'année de leur paiement.</p>
+{% else %}<p>Aucune facture ouverte au 31.12.{{ r.year }}.</p>{% endif %}
+
+<p>Je certifie que les présentes indications sont complètes et conformes à la vérité.</p>
+<div class="sign"><div>Lieu et date</div><div>Signature</div></div>
+
+<div class="annex">
+<h2>Annexe A – Relevé des recettes {{ r.year }}</h2>
+{% if r.receipts %}
+<table class="list">
+  <tr><th>Encaissé le</th><th>Facture</th><th>Client</th><th>Objet</th><th class="n">CHF</th></tr>
+  {% for d in r.receipts %}<tr><td>{{ d.paid_date|dch }}</td><td>{{ d.number }}</td><td>{{ d.cname or '' }}</td><td>{{ d.title or '' }}</td><td class="n">{{ d.total|chf }}</td></tr>{% endfor %}
+  <tr class="sub"><td colspan="4">Total</td><td class="n">{{ r.total_income|chf }}</td></tr>
+</table>
+{% else %}<p>Aucune recette encaissée.</p>{% endif %}
+
+<h2>Annexe B – Relevé des dépenses {{ r.year }}</h2>
+{% if r.spendings %}
+<table class="list">
+  <tr><th>Date</th><th>N°</th><th>Fournisseur</th><th>Nature</th><th>Catégorie</th><th class="n">CHF</th></tr>
+  {% for e in r.spendings %}<tr><td>{{ e.exp_date|dch }}</td><td>{{ e.number }}{% if not e.receipt %} °{% endif %}</td><td>{{ e.supplier or '' }}</td><td>{{ e.description }}</td><td>{{ EXPENSE_CATS[e.category] }}</td><td class="n">{{ e.amount|chf }}</td></tr>{% endfor %}
+  <tr class="sub"><td colspan="5">Total (dont matériel durable {{ r.invest|chf }})</td><td class="n">{{ (r.total_costs + r.invest)|chf }}</td></tr>
+</table>
+<p class="muted">° sans justificatif numérisé dans ZikosCompta. Justificatifs conservés 10 ans.</p>
+{% else %}<p>Aucune dépense.</p>{% endif %}
+</div>
 </body></html>

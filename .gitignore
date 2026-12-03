@@ -63,3 +63,8 @@ backups/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+
+# --- Build de l’exécutable ---
+build/
+dist/
+*.spec

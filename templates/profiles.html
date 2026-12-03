@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Profils – ZikosCompta</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<main class="auth"><div class="box">
+  <div class="brand"><span class="logo">🎷</span>ZikosCompta</div>
+  {% for m in get_flashed_messages() %}<div class="flash" role="status">{{ m }}</div>{% endfor %}
+
+  {% if profiles %}
+  <div class="card profiles">
+    <h3>Choisir un profil</h3>
+    {% for p in profiles %}
+    <form method="post" action="{{ url_for('login') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="profile" value="{{ p.id }}">
+      <button class="light">{{ p.username }}{% if p.locked %}<span class="muted"> · mot de passe</span>{% endif %}</button>
+    </form>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <form method="post" action="{{ url_for('profile_new') }}" class="card">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <h3>{{ 'Nouveau profil' if profiles else 'Bienvenue !' }}</h3>
+    <p class="muted">Un profil par band ou activité : chacun a ses propres clients, factures et frais.</p>
+    <label for="name">Nom du profil</label>
+    <input id="name" name="name" required maxlength="40" placeholder="ex. Trio Jazz" {{ 'autofocus' if not profiles }}>
+    <p><button>Créer le profil</button></p>
+  </form>
+</div></main>
+</body></html>

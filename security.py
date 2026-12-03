@@ -5,6 +5,8 @@ Variables d'environnement :
   ZIKOS_SECRET_KEY  clé de session (sinon générée dans data/secret.key)
   ZIKOS_PROD=1      en ligne en HTTPS : cookie Secure + HSTS
   ZIKOS_PROXIES=n   nombre de proxys de confiance devant l'app (nginx = 1)
+  ZIKOS_LOCAL=1     logiciel sur l'ordinateur (zikos.py) : profils sans mot de passe ni 2FA,
+                    pas d'invitations ni de passkeys, pas de déconnexion automatique
 """
 import hashlib
 import hmac
@@ -27,6 +29,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
 PROD = os.environ.get("ZIKOS_PROD") == "1"
+LOCAL = os.environ.get("ZIKOS_LOCAL") == "1" and not PROD
 IDLE_TIMEOUT = 30 * 60          # déconnexion après 30 min d'inactivité
 ABSOLUTE_TIMEOUT = 12 * 3600    # et au plus 12 h de session
 MAX_UPLOAD = 10 * 1024 * 1024   # 10 Mo
@@ -99,6 +102,7 @@ def init_app(app, data_dir, get_db):
     log.setLevel(logging.INFO)
 
     app.jinja_env.globals["csrf_token"] = csrf_token
+    app.jinja_env.globals["local"] = LOCAL
     hits = defaultdict(deque)
 
     @app.before_request
@@ -119,12 +123,16 @@ def init_app(app, data_dir, get_db):
                 log.warning("CSRF refusé ip=%s path=%s", ip, request.path)
                 abort(400, description="csrf")
         # 3. authentification
+        if LOCAL and (request.endpoint == "invite" or (request.endpoint or "").startswith("passkey")):
+            abort(404)  # en local : ni invitations ni passkeys
+        if LOCAL and request.endpoint == "profile_new":
+            return
         if request.endpoint in ("static", "login", "invite", "passkey_login_options", "passkey_login_verify"):
             return
         if not session.get("uid"):
             return redirect(url_for("login", next=request.full_path if request.method == "GET" else None))
         t = int(now)
-        if t - session.get("last", 0) > IDLE_TIMEOUT or t - session.get("login_at", 0) > ABSOLUTE_TIMEOUT:
+        if not LOCAL and (t - session.get("last", 0) > IDLE_TIMEOUT or t - session.get("login_at", 0) > ABSOLUTE_TIMEOUT):
             session.clear()
             return redirect(url_for("login"))
         # compte supprimé depuis la connexion : la session ne vaut plus rien
@@ -176,6 +184,10 @@ def init_app(app, data_dir, get_db):
     def login():
         if session.get("uid"):
             return redirect(url_for("index"))
+        if LOCAL:
+            r = local_login(get_db())
+            if r is not None:
+                return r
         error = None
         if request.method == "POST":
             ip = request.remote_addr or "?"
@@ -198,12 +210,39 @@ def init_app(app, data_dir, get_db):
             record_failure(con, ip)
             log.warning("Échec de connexion ip=%s user=%r", ip, username[:40])
             error = "Identifiants ou code invalides."
-        return render_template("login.html", error=error)
+        return render_template("login.html", error=error, username=request.form.get("username", "")[:80])
 
     @app.route("/logout", methods=["POST"])
     def logout():
         session.clear()
         return redirect(url_for("login"))
+
+
+# ---------------------------------------------------------------- mode local (profils)
+NO_PASSWORD = ""  # pw_hash et totp_secret vides : profil créé en local, ouvert sans mot de passe
+
+
+def open_profile(uid):
+    session.clear()  # nouvelle session (anti fixation)
+    session.update(uid=uid, login_at=int(time.time()), last=int(time.time()))
+
+
+def local_login(con):
+    """Mode local : liste des profils. Un profil sans mot de passe s'ouvre d'un clic ;
+    un compte avec mot de passe + 2FA (créé en ligne ou avec manage.py) garde son formulaire.
+    Renvoie None pour laisser le formulaire classique traiter la requête."""
+    if request.method == "POST" and "username" in request.form:
+        return None
+    if request.method == "POST":
+        user = con.execute("SELECT * FROM users WHERE id=?", (request.form.get("profile", type=int),)).fetchone()
+        if not user:
+            abort(404)
+        if user["pw_hash"] == NO_PASSWORD:
+            open_profile(user["id"])
+            return redirect(url_for("index"))
+        return render_template("login.html", error=None, username=user["username"])
+    profiles = con.execute("SELECT id, username, pw_hash != '' AS locked FROM users ORDER BY username COLLATE NOCASE").fetchall()
+    return render_template("profiles.html", profiles=profiles)
 
 
 # ---------------------------------------------------------------- helpers

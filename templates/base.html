@@ -47,7 +47,7 @@
     <a href="{{ url_for('settings_page') }}" class="{{ 'active' if ep == 'settings_page' }}">{{ icon('gear') }}Réglages</a>
   </nav>
   <div class="spacer"></div>
-  <form method="post" action="{{ url_for('logout') }}" class="logout"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button>{{ icon('out') }}Déconnexion</button></form>
+  <form method="post" action="{{ url_for('logout') }}" class="logout"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button>{{ icon('out') }}{{ 'Changer de profil' if local else 'Déconnexion' }}</button></form>
 </aside>
 <div class="content">
 <main>

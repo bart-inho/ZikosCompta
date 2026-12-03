@@ -1,5 +1,5 @@
 """ZikosCompta - compta simple pour musicien indépendant.
-Lancer : python app.py  puis ouvrir http://127.0.0.1:5000
+Lancer : python zikos.py  (ouvre le navigateur ; voir README.md)
 """
 import hmac
 import os
@@ -60,9 +60,14 @@ CREATE TABLE IF NOT EXISTS lines (
   pos INTEGER, description TEXT, qty REAL, unit_price REAL, category TEXT DEFAULT 'prestation');
 CREATE TABLE IF NOT EXISTS expenses (
   id INTEGER PRIMARY KEY, number TEXT, exp_date TEXT, description TEXT, category TEXT,
-  amount REAL, receipt TEXT);
-CREATE TABLE IF NOT EXISTS years (year INTEGER PRIMARY KEY, opening_bank REAL DEFAULT 0);
+  amount REAL, receipt TEXT, supplier TEXT);
+-- closing_bank : solde réel au 31.12 (compte séparé uniquement ; NULL = pas saisi)
+CREATE TABLE IF NOT EXISTS years (year INTEGER PRIMARY KEY, opening_bank REAL DEFAULT 0, closing_bank REAL);
 """
+# Colonnes ajoutées après coup : ajoutées aux bases existantes au premier accès
+ADDED_COLUMNS = {"expenses": {"supplier": "TEXT"}, "years": {"closing_bank": "REAL"}}
+BANK_MODES = {"mixte": "Un seul compte (privé et activité mélangés)",
+              "separe": "Compte bancaire séparé pour l'activité"}
 
 DEFAULT_SETTINGS = {
     # Valeurs neutres : les vraies coordonnées se saisissent dans Réglages (stockées dans data/)
@@ -73,6 +78,8 @@ DEFAULT_SETTINGS = {
     "intro_facture": "Pour le paiement de la facture dans le délai fixé, nous vous remercions d'avance.",
     "intro_devis": "Nous avons le plaisir de vous soumettre l'offre suivante.",
     "closing": "Meilleures salutations",
+    # mixte : l'activité n'a pas de compte à elle (recettes = prélèvements, frais = apports)
+    "bank_mode": "mixte",
 }
 
 
@@ -104,6 +111,11 @@ def init_user_data(uid):
         _private(p)
     con = sqlite3.connect(user_db_path(uid))
     con.executescript(SCHEMA)
+    for table, cols in ADDED_COLUMNS.items():
+        have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+        for col, typ in cols.items():
+            if col not in have:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
     for k, v in DEFAULT_SETTINGS.items():
         con.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (k, v))
     con.commit()
@@ -112,6 +124,8 @@ def init_user_data(uid):
 
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{3,40}$")
+# Mode local : nom de profil libre (« Les Zikos », « Trio Jazz »…), sans caractères de contrôle
+PROFILE_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,40}$")
 
 
 def create_account(con, name, pw_hash, totp_secret, recovery_hashed, invite_hash=None, used_step=0):
@@ -119,14 +133,15 @@ def create_account(con, name, pw_hash, totp_secret, recovery_hashed, invite_hash
     Avec invite_hash, l'invitation est consommée dans la même transaction (une seule fois).
     used_step : pas TOTP déjà utilisé (le code saisi à l'invitation ne resservira pas à la connexion).
     Lève ValueError (message affichable) si c'est impossible."""
-    if not USERNAME_RE.match(name or ""):
-        raise ValueError("Nom d'utilisateur : 3 à 40 caractères (lettres, chiffres, . _ -).")
+    if not (PROFILE_RE if security.LOCAL else USERNAME_RE).match(name or ""):
+        raise ValueError("Nom du profil : 1 à 40 caractères." if security.LOCAL else
+                         "Nom d'utilisateur : 3 à 40 caractères (lettres, chiffres, . _ -).")
     try:
         cur = con.execute("INSERT INTO users (username,pw_hash,totp_secret,last_totp_step,recovery) VALUES (?,?,?,?,?)",
                           (name, pw_hash, totp_secret, used_step, recovery_hashed))
     except sqlite3.IntegrityError:
         con.rollback()
-        raise ValueError("Ce nom d'utilisateur est déjà pris.")
+        raise ValueError("Ce nom est déjà pris.")
     uid = cur.lastrowid
     if invite_hash:
         used = con.execute("UPDATE invites SET used_at=?, used_by=? WHERE token_hash=? AND used_at IS NULL AND expires>?",
@@ -270,7 +285,7 @@ def ts(v):
 
 @app.context_processor
 def inject():
-    return {"LINE_CATS": LINE_CATS, "EXPENSE_CATS": EXPENSE_CATS, "today": date.today().isoformat()}
+    return {"LINE_CATS": LINE_CATS, "EXPENSE_CATS": EXPENSE_CATS, "BANK_MODES": BANK_MODES, "today": date.today().isoformat()}
 
 
 # ---------------------------------------------------------------- Dashboard
@@ -491,11 +506,14 @@ def expense_edit(eid=None):
             except ValueError as err:
                 flash(str(err))
                 return render_template("expense_form.html", e=e), 400
-        vals = (number, f["exp_date"], f["description"].strip(), f["category"], float(f["amount"]), receipt)
+        vals = (number, f["exp_date"], f["description"].strip(), f["category"], float(f["amount"]), receipt,
+                f.get("supplier", "").strip()[:80])
         if e:
-            db().execute("UPDATE expenses SET number=?,exp_date=?,description=?,category=?,amount=?,receipt=? WHERE id=?", vals + (eid,))
+            db().execute("UPDATE expenses SET number=?,exp_date=?,description=?,category=?,amount=?,receipt=?,supplier=? WHERE id=?",
+                         vals + (eid,))
         else:
-            db().execute("INSERT INTO expenses (number,exp_date,description,category,amount,receipt) VALUES (?,?,?,?,?,?)", vals)
+            db().execute("INSERT INTO expenses (number,exp_date,description,category,amount,receipt,supplier) VALUES (?,?,?,?,?,?,?)",
+                         vals)
         db().commit()
         flash(f"Frais {number} enregistré.")
         return redirect(url_for("expense_edit") if f.get("again") else url_for("expenses"))
@@ -509,10 +527,17 @@ def receipt(p):
 
 # ---------------------------------------------------------------- Rapports
 def report_data(year):
+    """Comptabilité simplifiée (art. 957 al. 2 CO, art. 125 al. 2 LIFD), principe d'encaissement :
+    recettes = factures payées dans l'année, dépenses = frais payés dans l'année.
+    Compte mixte : l'activité n'a pas de compte bancaire, l'argent passe par le compte privé
+      -> chaque recette est un prélèvement privé, chaque frais (et investissement) un apport privé.
+    Compte séparé : prélèvements nets = ce qui manque sur le compte au 31.12 (solde réel saisi)."""
     y = str(year)
-    row = db().execute("SELECT opening_bank FROM years WHERE year=?", (year,)).fetchone()
-    opening = row["opening_bank"] if row else 0.0
-    # Revenus = factures payées dans l'année (comptabilité de caisse)
+    end = f"{y}-12-31"
+    mixed = settings().get("bank_mode", "mixte") != "separe"
+    row = db().execute("SELECT opening_bank, closing_bank FROM years WHERE year=?", (year,)).fetchone()
+    opening = (row["opening_bank"] or 0.0) if row and not mixed else 0.0
+    closing_real = row["closing_bank"] if row and not mixed else None
     inc = db().execute("""SELECT l.category, SUM(l.qty*l.unit_price) t FROM lines l JOIN documents d ON d.id=l.doc_id
         WHERE d.kind='facture' AND d.status='payee' AND substr(d.paid_date,1,4)=? GROUP BY l.category""", (y,)).fetchall()
     income = {k: 0.0 for k in LINE_CATS}
@@ -527,16 +552,44 @@ def report_data(year):
     total_income = sum(income.values())
     total_costs = sum(costs.values())
     result = total_income - total_costs
-    bank = opening + total_income - total_costs - invest
-    debtors = 0.0
-    for d in db().execute("SELECT id FROM documents WHERE kind='facture' AND status='envoyee' AND substr(doc_date,1,4)<=?", (y,)):
-        debtors += doc_total(d["id"])
-    equipment = invest_before + invest
-    capital = opening + invest_before
-    return dict(year=year, opening=opening, income=income, costs=costs, invest=invest,
-                total_income=total_income, total_costs=total_costs, result=result, bank=bank,
-                equipment=equipment, capital=capital, debtors=debtors,
-                total_assets=bank + equipment, total_liab=capital + result)
+    equipment = invest_before + invest  # porté à l'actif, non amorti
+
+    # Débiteurs au 31.12 : factures émises jusqu'au 31.12 et pas encore payées à cette date
+    debtor_rows = [dict(d, total=doc_total(d["id"])) for d in db().execute(
+        """SELECT d.id, d.number, d.doc_date, d.due_date, d.title, c.name cname FROM documents d
+           LEFT JOIN clients c ON c.id=d.client_id
+           WHERE d.kind='facture' AND d.doc_date<=? AND (d.status='envoyee' OR (d.status='payee' AND d.paid_date>?))
+           ORDER BY d.doc_date, d.number""", (end, end))]
+    debtors = sum(d["total"] for d in debtor_rows)
+
+    if mixed:
+        bank_start = bank = 0.0
+        withdrawals = total_income              # recettes encaissées sur le compte privé
+        contributions = total_costs + invest    # frais et matériel payés avec l'argent privé
+        bank_estimated = False
+    else:
+        bank_start = opening
+        computed = opening + total_income - total_costs - invest
+        bank_estimated = closing_real is None
+        bank = computed if bank_estimated else closing_real
+        net = computed - bank                   # > 0 : argent sorti vers le privé
+        withdrawals, contributions = max(net, 0.0), max(-net, 0.0)
+    capital_start = bank_start + invest_before
+    capital_end = capital_start + result + contributions - withdrawals
+
+    # Relevés détaillés (date, contrepartie, nature, montant)
+    receipts = [dict(d, total=doc_total(d["id"])) for d in db().execute(
+        """SELECT d.id, d.number, d.paid_date, d.title, c.name cname FROM documents d LEFT JOIN clients c ON c.id=d.client_id
+           WHERE d.kind='facture' AND d.status='payee' AND substr(d.paid_date,1,4)=? ORDER BY d.paid_date, d.number""", (y,))]
+    spendings = db().execute("""SELECT number, exp_date, supplier, description, category, amount, receipt FROM expenses
+                                WHERE substr(exp_date,1,4)=? ORDER BY exp_date, number""", (y,)).fetchall()
+    return dict(year=year, mixed=mixed, opening=opening, income=income, costs=costs, invest=invest,
+                total_income=total_income, total_costs=total_costs, result=result,
+                bank=bank, bank_start=bank_start, bank_estimated=bank_estimated,
+                equipment=equipment, total_assets=bank + equipment,
+                capital_start=capital_start, capital_end=capital_end,
+                withdrawals=withdrawals, contributions=contributions,
+                debtors=debtors, debtor_rows=debtor_rows, receipts=receipts, spendings=spendings)
 
 
 @app.route("/rapport")
@@ -553,17 +606,22 @@ def settings_page():
             if k in request.form:
                 if k in ("payment_days", "next_invoice", "next_quote", "next_expense"):
                     int(request.form[k])  # doit être un entier
+                if k == "bank_mode" and request.form[k] not in BANK_MODES:
+                    raise ValueError("bank_mode")
                 db().execute("UPDATE settings SET value=? WHERE key=?", (request.form[k].strip(), k))
         if request.form.get("year"):
-            db().execute("INSERT INTO years VALUES (?,?) ON CONFLICT(year) DO UPDATE SET opening_bank=excluded.opening_bank",
-                         (int(request.form["year"]), float(request.form.get("opening_bank") or 0)))
+            closing = request.form.get("closing_bank", "").strip()
+            db().execute("""INSERT INTO years (year, opening_bank, closing_bank) VALUES (?,?,?) ON CONFLICT(year)
+                            DO UPDATE SET opening_bank=excluded.opening_bank, closing_bank=excluded.closing_bank""",
+                         (int(request.form["year"]), float(request.form.get("opening_bank") or 0),
+                          float(closing) if closing else None))
         db().commit()
         flash("Réglages enregistrés.")
         return redirect(url_for("settings_page"))
     yrs = db().execute("SELECT * FROM years ORDER BY year DESC").fetchall()
     empty = not (db().execute("SELECT 1 FROM documents LIMIT 1").fetchone() or db().execute("SELECT 1 FROM expenses LIMIT 1").fetchone())
-    pks = auth_db().execute("SELECT id, name, created, last_used FROM passkeys WHERE user_id=? ORDER BY created",
-                            (session["uid"],)).fetchall()
+    pks = [] if security.LOCAL else auth_db().execute(
+        "SELECT id, name, created, last_used FROM passkeys WHERE user_id=? ORDER BY created", (session["uid"],)).fetchall()
     return render_template("settings.html", s=settings(), years=yrs, can_import=empty, passkeys=pks)
 
 
@@ -581,6 +639,24 @@ def import_clubdesk():
     flash(f"Import ClubDesk : {n['clients']} clients, {n['factures']} factures, {n['paiements']} paiements, "
           f"{n['frais']} frais. Complète les adresses des clients.")
     return redirect(url_for("clients"))
+
+
+# ---------------------------------------------------------------- Profils (mode local uniquement)
+@app.route("/profils/nouveau", methods=["POST"])
+def profile_new():
+    """Logiciel local : un profil par band / activité, chacun avec sa base. Pas de mot de passe :
+    l'ordinateur (session, chiffrement du disque) protège les données."""
+    if not security.LOCAL:
+        abort(404)
+    name = " ".join(request.form.get("name", "").split())[:40]
+    try:
+        uid = create_account(auth_db(), name, security.NO_PASSWORD, security.NO_PASSWORD, "[]")
+    except ValueError as e:
+        flash(str(e))
+        return redirect(url_for("login"))
+    security.open_profile(uid)
+    flash(f"Profil « {name} » créé. Commence par tes coordonnées.")
+    return redirect(url_for("settings_page"))
 
 
 # ---------------------------------------------------------------- Invitations (création de compte)
