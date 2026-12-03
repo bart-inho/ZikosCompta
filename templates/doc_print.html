@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
+<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
 <title>{{ 'Facture' if d.kind == 'facture' else 'Devis' }}-{{ d.number or 'brouillon' }}</title>
 <style>
 @page { size:A4; margin:0; }
