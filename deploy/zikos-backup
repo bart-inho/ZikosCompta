@@ -1,0 +1,25 @@
+#!/bin/sh
+# Sauvegarde quotidienne chiffrée (age) de tous les comptes, puis copie sur kDrive si configuré.
+# Installée par setup.sh dans /etc/cron.daily/zikos-backup.
+# Clé PUBLIQUE age (classique, age-keygen -pq=false) dans /etc/zikos-backup.pub ; la clé privée reste hors du Pi.
+set -eu
+DATA=/var/lib/zikos
+[ -s /etc/zikos-backup.pub ] || { echo "zikos-backup: /etc/zikos-backup.pub manquant" >&2; exit 1; }
+umask 077; mkdir -p /var/backups/zikos
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+cd "$DATA/data"
+# Bases SQLite : copie cohérente même si l'app écrit pendant la sauvegarde
+find . -name '*.db' ! -path './deleted/*' | while read -r f; do
+  mkdir -p "$T/data/$(dirname "$f")"
+  sqlite3 "$f" ".backup '$T/data/$f'"
+done
+# Justificatifs (et tout le reste sauf bases, clé de session et journaux)
+tar --exclude='*.db' --exclude='*.db-journal' --exclude='*.tmp' --exclude=secret.key \
+    --exclude='security.log*' --exclude=./deleted -cf - . | tar -C "$T/data" -xf -
+OUT=/var/backups/zikos/$(date +%F).tar.age
+tar -C "$T" -cf - . | age -R /etc/zikos-backup.pub > "$OUT.tmp" && mv "$OUT.tmp" "$OUT"
+find /var/backups/zikos -name '*.age' -mtime +30 -delete
+# Copie hors du Pi (remote rclone « kdrive », facultatif)
+if command -v rclone >/dev/null && rclone listremotes 2>/dev/null | grep -qx 'kdrive:'; then
+  rclone copy /var/backups/zikos kdrive:Backups/ZikosCompta
+fi

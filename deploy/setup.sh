@@ -60,18 +60,10 @@ UMask=0077
 WantedBy=multi-user.target
 U
 
-# Sauvegarde quotidienne chiffrée (age). Mets ta clé PUBLIQUE age dans /etc/zikos-backup.pub
-cat > /etc/cron.daily/zikos-backup <<B
-#!/bin/sh
-set -eu
-[ -s /etc/zikos-backup.pub ] || { echo "zikos-backup: /etc/zikos-backup.pub manquant" >&2; exit 1; }
-umask 077; mkdir -p /var/backups/zikos; T=\$(mktemp -d); trap 'rm -rf \$T' EXIT
-sqlite3 $DATA/data/zikos.db ".backup \$T/zikos.db"
-tar -C \$T -C $DATA -cf - justificatifs | tar -C \$T -xf -
-tar -C \$T -cf - . | age -R /etc/zikos-backup.pub > /var/backups/zikos/\$(date +%F).tar.age
-find /var/backups/zikos -name '*.age' -mtime +30 -delete
-B
-chmod 755 /etc/cron.daily/zikos-backup
+# Sauvegarde quotidienne chiffrée (age) de tous les comptes, copiée sur kDrive si le remote rclone « kdrive » existe.
+# Mets ta clé PUBLIQUE age (age-keygen -pq=false) dans /etc/zikos-backup.pub
+apt-get -y install rclone cron
+install -m 755 $APP/deploy/zikos-backup /etc/cron.daily/zikos-backup
 
 systemctl daemon-reload
-echo "Fait. Reste : créer le compte, installer Tailscale, démarrer le service (voir deploy/README.md)."
+echo "Fait. Reste : créer un compte, démarrer le service, installer cloudflared (voir deploy/README.md)."

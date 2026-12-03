@@ -68,7 +68,7 @@ def load_secret_key(data_dir):
 
 
 def init_app(app, data_dir, get_db):
-    """Branche toute la sécurité sur l'app Flask. get_db() renvoie la connexion SQLite."""
+    """Branche toute la sécurité sur l'app Flask. get_db() renvoie la base des comptes (auth.db)."""
     app.secret_key = load_secret_key(data_dir)
     app.config.update(
         MAX_CONTENT_LENGTH=MAX_UPLOAD,
@@ -117,6 +117,10 @@ def init_app(app, data_dir, get_db):
             return redirect(url_for("login", next=request.full_path if request.method == "GET" else None))
         t = int(now)
         if t - session.get("last", 0) > IDLE_TIMEOUT or t - session.get("login_at", 0) > ABSOLUTE_TIMEOUT:
+            session.clear()
+            return redirect(url_for("login"))
+        # compte supprimé depuis la connexion : la session ne vaut plus rien
+        if not get_db().execute("SELECT 1 FROM users WHERE id=?", (session["uid"],)).fetchone():
             session.clear()
             return redirect(url_for("login"))
         session["last"] = t

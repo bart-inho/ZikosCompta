@@ -8,15 +8,20 @@ from datetime import date, datetime, timedelta
 
 import segno
 from flask import (Flask, abort, g, redirect, render_template, request,
-                   send_from_directory, url_for, flash)
+                   send_from_directory, session, url_for, flash)
 from markupsafe import Markup
 
 import security
 
 BASE = os.environ.get("ZIKOS_HOME") or os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(BASE, "data", "zikos.db")
-DATA_DIR = os.path.dirname(DB_PATH)
-RECEIPTS = os.path.join(BASE, "justificatifs")
+DATA_DIR = os.path.join(BASE, "data")
+# Comptes (identifiants, 2FA, tentatives de connexion) : une base centrale sans données comptables
+AUTH_DB = os.path.join(DATA_DIR, "auth.db")
+# Données de chaque compte : data/users/<id>/zikos.db + data/users/<id>/justificatifs/
+USERS_DIR = os.path.join(DATA_DIR, "users")
+# Ancienne version mono-compte (migrée au démarrage vers le premier compte)
+LEGACY_DB = os.path.join(DATA_DIR, "zikos.db")
+LEGACY_RECEIPTS = os.path.join(BASE, "justificatifs")
 
 app = Flask(__name__)
 
@@ -66,38 +71,121 @@ DEFAULT_SETTINGS = {
 
 
 # ---------------------------------------------------------------- DB helpers
+def _private(path):
+    try:  # lecture réservée au propriétaire (sans effet sous Windows)
+        os.chmod(path, 0o700 if os.path.isdir(path) else 0o600)
+    except OSError:
+        pass
+
+
+def user_dir(uid):
+    # int() : le chemin ne dépend que d'un entier, jamais d'une saisie
+    return os.path.join(USERS_DIR, str(int(uid)))
+
+
+def user_db_path(uid):
+    return os.path.join(user_dir(uid), "zikos.db")
+
+
+def user_receipts(uid):
+    return os.path.join(user_dir(uid), "justificatifs")
+
+
+def init_user_data(uid):
+    """Crée (si besoin) le dossier, la base et les réglages par défaut d'un compte."""
+    for p in (USERS_DIR, user_dir(uid), user_receipts(uid)):
+        os.makedirs(p, exist_ok=True)
+        _private(p)
+    con = sqlite3.connect(user_db_path(uid))
+    con.executescript(SCHEMA)
+    for k, v in DEFAULT_SETTINGS.items():
+        con.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (k, v))
+    con.commit()
+    con.close()
+    _private(user_db_path(uid))
+
+
+_ready = set()
+
+
 def db():
+    """Base du compte connecté, et uniquement celle-là."""
     if "db" not in g:
-        g.db = sqlite3.connect(DB_PATH)
+        uid = session.get("uid")
+        if not uid:
+            abort(403)
+        if uid not in _ready:
+            init_user_data(uid)
+            _ready.add(uid)
+        g.db = sqlite3.connect(user_db_path(uid))
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
     return g.db
 
 
+def auth_db():
+    if "auth" not in g:
+        g.auth = sqlite3.connect(AUTH_DB)
+        g.auth.row_factory = sqlite3.Row
+    return g.auth
+
+
+def receipts_dir():
+    return user_receipts(session["uid"])
+
+
 @app.teardown_appcontext
 def close_db(_):
-    d = g.pop("db", None)
-    if d:
-        d.close()
+    for k in ("db", "auth"):
+        d = g.pop(k, None)
+        if d:
+            d.close()
 
 
-security.init_app(app, DATA_DIR, db)
+security.init_app(app, DATA_DIR, auth_db)
+
+
+def migrate_legacy():
+    """Ancienne version : data/zikos.db contenait comptes + données, justificatifs/ à la racine.
+    Les comptes passent dans auth.db, les données au premier compte (data/users/<id>/)."""
+    if os.path.exists(AUTH_DB) or not os.path.exists(LEGACY_DB):
+        return
+    con = sqlite3.connect(LEGACY_DB)
+    security.ensure_schema(con)
+    users = con.execute("SELECT id, username, pw_hash, totp_secret, last_totp_step, recovery FROM users ORDER BY id").fetchall()
+    if not users:  # jamais utilisée : rien à migrer
+        con.close()
+        return
+    owner = users[0][0]
+    tmp = AUTH_DB + ".tmp"
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    auth = sqlite3.connect(tmp)
+    security.ensure_schema(auth)
+    auth.executemany("INSERT INTO users (id, username, pw_hash, totp_secret, last_totp_step, recovery) VALUES (?,?,?,?,?,?)", users)
+    auth.commit()
+    auth.close()
+    # Les identifiants ne restent pas dans la base de données comptables
+    con.execute("DROP TABLE users")
+    con.execute("DROP TABLE IF EXISTS login_attempts")
+    con.commit()
+    con.close()
+    os.makedirs(user_dir(owner), exist_ok=True)
+    os.replace(LEGACY_DB, user_db_path(owner))
+    if os.path.isdir(LEGACY_RECEIPTS) and not os.path.exists(user_receipts(owner)):
+        os.replace(LEGACY_RECEIPTS, user_receipts(owner))
+    os.replace(tmp, AUTH_DB)  # en dernier : marque la migration comme terminée
+    print(f"ZikosCompta : données migrées vers le compte {users[0][1]!r} ({user_dir(owner)})")
 
 
 def init_db():
     os.makedirs(DATA_DIR, exist_ok=True)
-    os.makedirs(RECEIPTS, exist_ok=True)
-    con = sqlite3.connect(DB_PATH)
-    con.executescript(SCHEMA)
+    migrate_legacy()
+    con = sqlite3.connect(AUTH_DB)
     security.ensure_schema(con)
-    for k, v in DEFAULT_SETTINGS.items():
-        con.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (k, v))
     con.commit()
     con.close()
-    try:  # lecture réservée au propriétaire (sans effet sous Windows)
-        os.chmod(DB_PATH, 0o600)
-    except OSError:
-        pass
+    _private(AUTH_DB)
 
 
 def settings():
@@ -354,7 +442,7 @@ def expense_edit(eid=None):
         file = request.files.get("receipt")
         if file and file.filename:
             try:
-                receipt = security.save_receipt(file, f["exp_date"], number, f["description"], RECEIPTS)
+                receipt = security.save_receipt(file, f["exp_date"], number, f["description"], receipts_dir())
             except ValueError as err:
                 flash(str(err))
                 return render_template("expense_form.html", e=e), 400
@@ -371,7 +459,7 @@ def expense_edit(eid=None):
 
 @app.route("/justificatifs/<path:p>")
 def receipt(p):
-    return send_from_directory(RECEIPTS, p, as_attachment=False)
+    return send_from_directory(receipts_dir(), p, as_attachment=False)
 
 
 # ---------------------------------------------------------------- Rapports

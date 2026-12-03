@@ -1,11 +1,21 @@
-# Déploiement Pi 2 (accès par Tailscale, aucun port ouvert)
+# Déploiement sur Raspberry Pi (Cloudflare Tunnel + Access, aucun port ouvert)
 
-1. Mac : `diskutil list`, insère la SD, puis `bash deploy/flash.sh /dev/diskN`
-2. Pi booté : `ssh zikos@zikos.local`
-3. Mac : `rsync -a --exclude data --exclude justificatifs --exclude .git --exclude __pycache__ --exclude .claude ./ zikos@zikos.local:/tmp/zikos/`
-   Pi : `sudo mv /tmp/zikos /opt/zikos && sudo bash /opt/zikos/deploy/setup.sh`
-4. Compte 2FA : `cd /opt/zikos && sudo -u zikosapp env ZIKOS_HOME=/var/lib/zikos venv/bin/python manage.py setup`
-5. Données existantes (optionnel) : copier `data/zikos.db` et `justificatifs/` du Mac vers `/var/lib/zikos/` (pas `secret.key`), `chown -R zikosapp:zikosapp /var/lib/zikos`, puis `sudo systemctl restart zikos`
-6. VPN : `curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up`, puis `sudo tailscale serve --bg 8000` (HTTPS activé dans la console Tailscale)
-7. `sudo systemctl enable --now zikos`
-8. Sauvegarde : `age-keygen -o ~/zikos.age.key` sur le Mac (garde la clé hors du Pi), mets la ligne `# public key:` dans `/etc/zikos-backup.pub` sur le Pi.
+1. Mac : `ssh-copy-id bartos@raspberrypi.local` (clé SSH obligatoire : setup.sh coupe les mots de passe SSH)
+2. Pi : clé de déploiement GitHub en lecture seule, puis
+   `sudo install -d -o $USER -g $USER /opt/zikos && git clone git@github.com:bart-inho/ZikosCompta.git /opt/zikos`
+3. Pi : `sudo bash /opt/zikos/deploy/setup.sh`
+4. Comptes (chacun a sa base et ses justificatifs dans `/var/lib/zikos/data/users/<id>/`) :
+   `cd /opt/zikos && sudo -u zikosapp env ZIKOS_HOME=/var/lib/zikos venv/bin/python manage.py add`
+   (aussi : `list`, `reset <nom>`, `delete <nom>`)
+5. `sudo systemctl enable --now zikos`
+6. Cloudflare Tunnel (paquet `cloudflared`, `sudo cloudflared service install <TOKEN>`),
+   route `zikos-compta.ch` → `http://localhost:8000`, puis application Access avec une politique par e-mail.
+   Un compte de l'app ne sert à rien sans une adresse autorisée dans Access, et inversement.
+7. Sauvegarde : Mac `age-keygen -pq=false -o ~/zikos.age.key` (clé hors du Pi), la ligne `public key` dans
+   `/etc/zikos-backup.pub` sur le Pi. Copie sur kDrive : `sudo rclone config` (WebDAV, remote nommé `kdrive`).
+   Test : `sudo /etc/cron.daily/zikos-backup`
+
+Mise à jour : `git -C /opt/zikos pull && sudo install -m 755 /opt/zikos/deploy/zikos-backup /etc/cron.daily/zikos-backup && sudo systemctl restart zikos`
+
+Ancienne version mono-compte (`data/zikos.db` + `justificatifs/`) : migrée automatiquement au démarrage
+vers le premier compte (`data/users/<id>/`), les identifiants vers `data/auth.db`.
