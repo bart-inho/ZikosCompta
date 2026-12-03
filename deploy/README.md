@@ -15,7 +15,9 @@
    `/etc/zikos-backup.pub` sur le Pi. Copie sur kDrive : `sudo rclone config` (WebDAV, remote nommé `kdrive`).
    Test : `sudo /etc/cron.daily/zikos-backup`
 
-Mise à jour : `git -C /opt/zikos pull && sudo install -m 755 /opt/zikos/deploy/zikos-backup /etc/cron.daily/zikos-backup && sudo systemctl restart zikos`
+Mise à jour : `git -C /opt/zikos pull && sudo /opt/zikos/venv/bin/pip install -q -r /opt/zikos/requirements.txt && sudo install -m 755 /opt/zikos/deploy/zikos-backup /etc/cron.daily/zikos-backup && sudo systemctl restart zikos`
+
+Passkeys : liées au domaine de `ZIKOS_URL` (défaut https://zikos-compta.ch). Autre domaine → `Environment=ZIKOS_URL=https://…` dans le service.
 
 Ancienne version mono-compte (`data/zikos.db` + `justificatifs/`) : migrée automatiquement au démarrage
 vers le premier compte (`data/users/<id>/`), les identifiants vers `data/auth.db`.

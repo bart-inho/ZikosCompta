@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS login_attempts (ts INTEGER NOT NULL, ip TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS invites (
   token_hash TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL,
   used_at INTEGER, used_by INTEGER, p_username TEXT, p_pw_hash TEXT, p_secret TEXT);
+-- Passkeys (WebAuthn) : clé publique seulement ; la clé privée reste dans Bitwarden / l'appareil
+CREATE TABLE IF NOT EXISTS passkeys (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, cred_id BLOB UNIQUE NOT NULL, public_key BLOB NOT NULL,
+  sign_count INTEGER NOT NULL DEFAULT 0, name TEXT, created INTEGER, last_used INTEGER);
 """
 
 log = logging.getLogger("zikos.security")
@@ -115,7 +119,7 @@ def init_app(app, data_dir, get_db):
                 log.warning("CSRF refusé ip=%s path=%s", ip, request.path)
                 abort(400, description="csrf")
         # 3. authentification
-        if request.endpoint in ("static", "login", "invite"):
+        if request.endpoint in ("static", "login", "invite", "passkey_login_options", "passkey_login_verify"):
             return
         if not session.get("uid"):
             return redirect(url_for("login", next=request.full_path if request.method == "GET" else None))

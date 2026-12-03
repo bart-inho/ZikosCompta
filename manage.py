@@ -1,7 +1,7 @@
 """Gestion des comptes ZikosCompta (en ligne de commande, jamais depuis le web).
 Chaque compte a sa propre base et ses propres justificatifs (data/users/<id>/).
   python manage.py add             crée un compte + 2FA (alias : setup)
-  python manage.py reset <nom>     nouveau mot de passe + nouveau 2FA + nouveaux codes de secours
+  python manage.py reset <nom>     nouveau mot de passe + nouveau 2FA + nouveaux codes de secours (révoque les passkeys)
   python manage.py list            liste les comptes
   python manage.py delete <nom>    supprime le compte ; ses données sont mises de côté (data/deleted/)
   python manage.py invite [heures] lien d'invitation à usage unique (48 h par défaut, 168 max)
@@ -106,7 +106,11 @@ def reset(con, name):
     secret, plain, hashed = S.new_user_secrets()
     con.execute("UPDATE users SET pw_hash=?, totp_secret=?, last_totp_step=0, recovery=? WHERE id=?",
                 (pw, secret, hashed, user["id"]))
+    # Réinitialisation = appareil perdu ou compte compromis : les passkeys sont révoquées aussi
+    n = con.execute("DELETE FROM passkeys WHERE user_id=?", (user["id"],)).rowcount
     con.commit()
+    if n:
+        print(f"{n} passkey(s) révoquée(s) : ajoute-les à nouveau dans Réglages.")
     show_secrets(name, secret, plain)
 
 
@@ -121,6 +125,7 @@ def delete(con, name):
         dest = os.path.join(dest_root, f"{user['id']}-{name}-{time.strftime('%Y%m%d-%H%M%S')}")
         os.replace(src, dest)
         print(f"Données mises de côté dans {dest}")
+    con.execute("DELETE FROM passkeys WHERE user_id=?", (user["id"],))
     con.execute("DELETE FROM users WHERE id=?", (user["id"],))
     con.commit()
     print("Compte supprimé.")

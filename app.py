@@ -16,6 +16,7 @@ from flask import (Flask, abort, g, redirect, render_template, request,
 from markupsafe import Markup
 
 import import_clubdesk as clubdesk
+import passkeys
 import security
 
 BASE = os.environ.get("ZIKOS_HOME") or os.path.dirname(os.path.abspath(__file__))
@@ -180,6 +181,7 @@ def close_db(_):
 
 
 security.init_app(app, DATA_DIR, auth_db)
+passkeys.init_app(app, auth_db)
 
 
 def migrate_legacy():
@@ -258,6 +260,12 @@ def dch(v):
         return datetime.strptime(v, "%Y-%m-%d").strftime("%d.%m.%Y")
     except ValueError:
         return v
+
+
+@app.template_filter("ts")
+def ts(v):
+    """Horodatage Unix -> JJ.MM.AAAA"""
+    return datetime.fromtimestamp(int(v)).strftime("%d.%m.%Y") if v else ""
 
 
 @app.context_processor
@@ -554,7 +562,9 @@ def settings_page():
         return redirect(url_for("settings_page"))
     yrs = db().execute("SELECT * FROM years ORDER BY year DESC").fetchall()
     empty = not (db().execute("SELECT 1 FROM documents LIMIT 1").fetchone() or db().execute("SELECT 1 FROM expenses LIMIT 1").fetchone())
-    return render_template("settings.html", s=settings(), years=yrs, can_import=empty)
+    pks = auth_db().execute("SELECT id, name, created, last_used FROM passkeys WHERE user_id=? ORDER BY created",
+                            (session["uid"],)).fetchall()
+    return render_template("settings.html", s=settings(), years=yrs, can_import=empty, passkeys=pks)
 
 
 @app.route("/reglages/import-clubdesk", methods=["POST"])

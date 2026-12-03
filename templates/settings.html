@@ -30,6 +30,32 @@
   <p><button>Enregistrer</button></p>
 </form>
 
+<div class="card">
+  <h3>Passkeys</h3>
+  <p class="muted">Connexion en un clic (Bitwarden, iCloud, Google, clé USB…), sans mot de passe ni code 2FA.
+     Le mot de passe et le code restent utilisables en secours.</p>
+  {% if passkeys %}
+  <table>
+    {% for p in passkeys %}
+    <tr><td>{{ p.name }}</td>
+        <td class="muted">ajoutée le {{ p.created|ts }}{% if p.last_used %} · utilisée le {{ p.last_used|ts }}{% endif %}</td>
+        <td><form method="post" action="{{ url_for('passkey_delete', pid=p.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="small light" data-confirm="Supprimer la passkey « {{ p.name }} » ?">Supprimer</button></form></td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  <p class="muted" id="pk-unsupported">Ce navigateur ne gère pas les passkeys.</p>
+  <form id="pk-add" hidden>
+    <div class="row">
+      <div style="flex:2"><label>Nom (ex. Bitwarden, iPhone)</label><input name="name" maxlength="60" value="Bitwarden"></div>
+      <div><label>Code 2FA actuel</label><input name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="20"></div>
+    </div>
+    <div class="flash" id="pk-add-msg" hidden></div>
+    <p><button>Ajouter une passkey</button></p>
+  </form>
+</div>
+
 <form method="post" action="{{ url_for('import_clubdesk') }}" enctype="multipart/form-data" class="card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <h3>Importer depuis ClubDesk</h3>
