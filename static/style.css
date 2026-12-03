@@ -120,6 +120,11 @@ textarea { min-height:76px; resize:vertical; }
   display:grid; place-items:center; font-size:28px; }
 .auth button { width:100%; justify-content:center; padding:11px; margin-top:6px; }
 .auth h1 { justify-content:center; }
+.auth .qr { display:flex; justify-content:center; margin:10px 0; }
+.auth .qr svg { width:200px; height:200px; border-radius:8px; }
+.auth code, .auth .codes { word-break:break-all; font-family:ui-monospace,Menlo,monospace; }
+.auth .codes { background:var(--surface-2); border:1px solid var(--line); border-radius:8px; padding:10px 14px; line-height:1.7; }
+.auth a.btn { width:100%; justify-content:center; padding:11px; text-decoration:none; }
 
 /* ---------- téléphone / tablette ---------- */
 @media (max-width: 820px) {

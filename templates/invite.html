@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Invitation – ZikosCompta</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<main class="auth"><div class="box">
+  <div class="brand"><span class="logo">🎷</span>ZikosCompta</div>
+  {% if error %}<div class="flash">{{ error }}</div>{% endif %}
+
+  {% if step == "invalid" %}
+  <div class="card">
+    <h1>Invitation invalide</h1>
+    <p>Ce lien a déjà été utilisé, a expiré ou n'existe pas. Demande une nouvelle invitation.</p>
+  </div>
+
+  {% elif step == "account" %}
+  <form method="post" class="card" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="step" value="account">
+    <h1>Créer ton compte</h1>
+    <p>Étape 1 sur 2 : choisis tes identifiants.</p>
+    <label>Nom d'utilisateur</label>
+    <input name="username" value="{{ username }}" autocomplete="username" required autofocus
+           minlength="3" maxlength="40" pattern="[A-Za-z0-9._\-]{3,40}">
+    <label>Mot de passe (12 caractères minimum)</label>
+    <input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="200">
+    <label>Confirmer le mot de passe</label>
+    <input name="password2" type="password" autocomplete="new-password" required minlength="12" maxlength="200">
+    <p><button>Continuer</button></p>
+  </form>
+
+  {% elif step == "2fa" %}
+  <form method="post" class="card" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="step" value="2fa">
+    <h1>Double authentification</h1>
+    <p>Étape 2 sur 2 : scanne ce QR code avec une application d'authentification
+       (Aegis, 2FAS, Google ou Microsoft Authenticator…), puis saisis le code affiché.</p>
+    <div class="qr">{{ qr }}</div>
+    <p><small>Ou saisis la clé à la main : <code>{{ secret }}</code></small></p>
+    <label>Code à 6 chiffres</label>
+    <input name="code" inputmode="numeric" autocomplete="one-time-code" required autofocus maxlength="7">
+    <p><button>Créer mon compte</button></p>
+  </form>
+
+  {% elif step == "done" %}
+  <div class="card">
+    <h1>Compte « {{ username }} » créé</h1>
+    <p><strong>Codes de secours</strong> : chacun remplace une seule fois le code 2FA si tu perds ton téléphone.
+       Range-les maintenant (gestionnaire de mots de passe) : ils ne seront plus affichés.</p>
+    <pre class="codes">{% for c in codes %}{{ c }}
+{% endfor %}</pre>
+    <p><a class="btn" href="{{ url_for('login') }}">Se connecter</a></p>
+  </div>
+  {% endif %}
+</div></main>
+</body></html>

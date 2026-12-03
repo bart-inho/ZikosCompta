@@ -4,9 +4,15 @@ Chaque compte a sa propre base et ses propres justificatifs (data/users/<id>/).
   python manage.py reset <nom>     nouveau mot de passe + nouveau 2FA + nouveaux codes de secours
   python manage.py list            liste les comptes
   python manage.py delete <nom>    supprime le compte ; ses données sont mises de côté (data/deleted/)
+  python manage.py invite [heures] lien d'invitation à usage unique (48 h par défaut, 168 max)
+  python manage.py invites         liste les invitations
+  python manage.py revoke-invites  annule toutes les invitations non utilisées
+L'adresse du site vient de ZIKOS_URL (défaut https://zikos-compta.ch).
+L'invité doit aussi être autorisé dans Cloudflare Access (son e-mail dans la politique).
 """
 import getpass
 import os
+import secrets
 import sqlite3
 import sys
 import time
@@ -53,21 +59,45 @@ def find(con, name):
 
 def add(con):
     name = input("Nom d'utilisateur : ").strip()[:80]
-    if not name:
-        sys.exit("Nom vide.")
+    if not A.USERNAME_RE.match(name):
+        sys.exit("Nom : 3 à 40 caractères (lettres, chiffres, . _ -).")
     if con.execute("SELECT 1 FROM users WHERE username=?", (name,)).fetchone():
         sys.exit("Ce nom existe déjà.")
     pw = generate_password_hash(ask_password())
     secret, plain, hashed = S.new_user_secrets()
-    cur = con.execute("INSERT INTO users (username,pw_hash,totp_secret,recovery) VALUES (?,?,?,?)", (name, pw, secret, hashed))
-    uid = cur.lastrowid
-    # Un identifiant ne doit jamais retomber sur les données d'un autre compte
-    if os.path.exists(A.user_db_path(uid)):
-        con.rollback()
-        sys.exit(f"{A.user_dir(uid)} existe déjà : déplace-le avant de créer un compte.")
-    A.init_user_data(uid)
-    con.commit()
+    try:
+        A.create_account(con, name, pw, secret, hashed)
+    except ValueError as e:
+        sys.exit(str(e))
     show_secrets(name, secret, plain)
+
+
+def invite(con, hours):
+    hours = max(1, min(int(hours), 168))
+    token = secrets.token_urlsafe(32)
+    now = int(time.time())
+    con.execute("INSERT INTO invites (token_hash, created, expires) VALUES (?,?,?)", (S._h(token), now, now + hours * 3600))
+    con.commit()
+    base = os.environ.get("ZIKOS_URL", "https://zikos-compta.ch").rstrip("/")
+    print(f"Lien d'invitation (usage unique, valable {hours} h) :\n\n  {base}/invite/{token}\n")
+    print("Envoie-le à une seule personne. Son e-mail doit aussi être autorisé dans Cloudflare Access.")
+
+
+def list_invites(con):
+    now = int(time.time())
+    rows = con.execute("""SELECT i.*, u.username FROM invites i LEFT JOIN users u ON u.id=i.used_by
+                          ORDER BY created DESC""").fetchall()
+    if not rows:
+        print("Aucune invitation.")
+    fmt = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
+    for r in rows:
+        if r["used_at"]:
+            state = f"utilisée {fmt(r['used_at'])} par {r['username'] or '(compte supprimé)'}"
+        elif r["expires"] < now:
+            state = "expirée"
+        else:
+            state = f"active jusqu'au {fmt(r['expires'])}"
+        print(f"{fmt(r['created'])}  {state}")
 
 
 def reset(con, name):
@@ -107,6 +137,14 @@ def main(argv):
         reset(con, argv[2])
     elif cmd == "delete" and len(argv) == 3:
         delete(con, argv[2])
+    elif cmd == "invite" and len(argv) in (2, 3):
+        invite(con, argv[2] if len(argv) == 3 else 48)
+    elif cmd == "invites" and len(argv) == 2:
+        list_invites(con)
+    elif cmd == "revoke-invites" and len(argv) == 2:
+        n = con.execute("UPDATE invites SET expires=0 WHERE used_at IS NULL AND expires>?", (int(time.time()),)).rowcount
+        con.commit()
+        print(f"{n} invitation(s) annulée(s).")
     elif cmd == "list" and len(argv) == 2:
         for u in con.execute("SELECT id, username FROM users ORDER BY id"):
             print(f"{u['id']:>4}  {u['username']}")

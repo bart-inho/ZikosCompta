@@ -29,4 +29,18 @@
   </div>
   <p><button>Enregistrer</button></p>
 </form>
+
+<form method="post" action="{{ url_for('import_clubdesk') }}" enctype="multipart/form-data" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <h3>Importer depuis ClubDesk</h3>
+  {% if can_import %}
+  <p class="muted">Export CSV du journal ClubDesk : factures (R-…), paiements (Z-…) et frais (B-…).
+     Les clients sont créés par nom ; leurs adresses sont à compléter ensuite.</p>
+  <label>Fichier CSV</label>
+  <input type="file" name="csv" accept=".csv,text/csv" required>
+  <p><button>Importer</button></p>
+  {% else %}
+  <p class="muted">Import possible uniquement sur un compte sans factures ni frais (pour éviter les doublons).</p>
+  {% endif %}
+</form>
 {% endblock %}

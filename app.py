@@ -1,16 +1,21 @@
 """ZikosCompta - compta simple pour musicien indépendant.
 Lancer : python app.py  puis ouvrir http://127.0.0.1:5000
 """
+import hmac
 import os
 import re
 import sqlite3
+import time
 from datetime import date, datetime, timedelta
 
+import pyotp
 import segno
+from werkzeug.security import generate_password_hash
 from flask import (Flask, abort, g, redirect, render_template, request,
                    send_from_directory, session, url_for, flash)
 from markupsafe import Markup
 
+import import_clubdesk as clubdesk
 import security
 
 BASE = os.environ.get("ZIKOS_HOME") or os.path.dirname(os.path.abspath(__file__))
@@ -103,6 +108,38 @@ def init_user_data(uid):
     con.commit()
     con.close()
     _private(user_db_path(uid))
+
+
+USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{3,40}$")
+
+
+def create_account(con, name, pw_hash, totp_secret, recovery_hashed, invite_hash=None, used_step=0):
+    """Crée un compte et son dossier de données, en une transaction. Renvoie l'id.
+    Avec invite_hash, l'invitation est consommée dans la même transaction (une seule fois).
+    used_step : pas TOTP déjà utilisé (le code saisi à l'invitation ne resservira pas à la connexion).
+    Lève ValueError (message affichable) si c'est impossible."""
+    if not USERNAME_RE.match(name or ""):
+        raise ValueError("Nom d'utilisateur : 3 à 40 caractères (lettres, chiffres, . _ -).")
+    try:
+        cur = con.execute("INSERT INTO users (username,pw_hash,totp_secret,last_totp_step,recovery) VALUES (?,?,?,?,?)",
+                          (name, pw_hash, totp_secret, used_step, recovery_hashed))
+    except sqlite3.IntegrityError:
+        con.rollback()
+        raise ValueError("Ce nom d'utilisateur est déjà pris.")
+    uid = cur.lastrowid
+    if invite_hash:
+        used = con.execute("UPDATE invites SET used_at=?, used_by=? WHERE token_hash=? AND used_at IS NULL AND expires>?",
+                           (int(time.time()), uid, invite_hash, int(time.time()))).rowcount
+        if not used:
+            con.rollback()
+            raise ValueError("Invitation déjà utilisée ou expirée.")
+    # Un identifiant ne doit jamais retomber sur les données d'un autre compte
+    if os.path.exists(user_db_path(uid)):
+        con.rollback()
+        raise ValueError(f"{user_dir(uid)} existe déjà : déplace-le avant de créer un compte.")
+    init_user_data(uid)
+    con.commit()
+    return uid
 
 
 _ready = set()
@@ -516,7 +553,100 @@ def settings_page():
         flash("Réglages enregistrés.")
         return redirect(url_for("settings_page"))
     yrs = db().execute("SELECT * FROM years ORDER BY year DESC").fetchall()
-    return render_template("settings.html", s=settings(), years=yrs)
+    empty = not (db().execute("SELECT 1 FROM documents LIMIT 1").fetchone() or db().execute("SELECT 1 FROM expenses LIMIT 1").fetchone())
+    return render_template("settings.html", s=settings(), years=yrs, can_import=empty)
+
+
+@app.route("/reglages/import-clubdesk", methods=["POST"])
+def import_clubdesk():
+    file = request.files.get("csv")
+    if not file or not file.filename:
+        flash("Choisis un fichier CSV exporté depuis ClubDesk.")
+        return redirect(url_for("settings_page"))
+    try:
+        n = clubdesk.import_csv(db(), clubdesk.decode(file.read()))
+    except clubdesk.ImportRefused as e:
+        flash(str(e))
+        return redirect(url_for("settings_page"))
+    flash(f"Import ClubDesk : {n['clients']} clients, {n['factures']} factures, {n['paiements']} paiements, "
+          f"{n['frais']} frais. Complète les adresses des clients.")
+    return redirect(url_for("clients"))
+
+
+# ---------------------------------------------------------------- Invitations (création de compte)
+def _valid_invite(con, token):
+    if not token or len(token) > 100:
+        return None
+    row = con.execute("SELECT * FROM invites WHERE token_hash=?", (security._h(token),)).fetchone()
+    if not row or row["used_at"] or row["expires"] < time.time():
+        return None
+    return row
+
+
+@app.route("/invite/<token>", methods=["GET", "POST"])
+def invite(token):
+    """Lien à usage unique créé par « manage.py invite ». 1) nom + mot de passe, 2) vérification du 2FA,
+    3) le compte n'est créé qu'une fois le code 2FA validé, puis les codes de secours s'affichent une fois."""
+    con = auth_db()
+    ip = request.remote_addr or "?"
+    if request.method == "POST" and security.throttled(con, ip):
+        abort(429)
+    inv = _valid_invite(con, token)
+    if not inv:
+        if request.method == "POST":
+            security.record_failure(con, ip)
+        security.log.warning("Invitation invalide ip=%s", ip)
+        return render_template("invite.html", step="invalid"), 404
+    f = request.form
+    step = f.get("step") if request.method == "POST" else None
+
+    if step == "account":
+        name = f.get("username", "").strip()[:80]
+        pw, pw2 = f.get("password", "")[:200], f.get("password2", "")[:200]
+        error = None
+        if not USERNAME_RE.match(name):
+            error = "Nom d'utilisateur : 3 à 40 caractères (lettres, chiffres, . _ -)."
+        elif con.execute("SELECT 1 FROM users WHERE username=?", (name,)).fetchone():
+            error = "Ce nom d'utilisateur est déjà pris."
+        elif len(pw) < 12:
+            error = "Mot de passe : 12 caractères minimum."
+        elif pw != pw2:
+            error = "Les mots de passe diffèrent."
+        if error:
+            return render_template("invite.html", step="account", error=error, username=name), 400
+        secret = pyotp.random_base32()
+        con.execute("UPDATE invites SET p_username=?, p_pw_hash=?, p_secret=? WHERE token_hash=?",
+                    (name, generate_password_hash(pw), secret, inv["token_hash"]))
+        con.commit()
+        inv = _valid_invite(con, token)
+        step = "show2fa"
+
+    if step == "2fa" and inv["p_secret"]:
+        code = f.get("code", "").strip().replace(" ", "")[:20]
+        totp, now_step = pyotp.TOTP(inv["p_secret"]), int(time.time()) // 30
+        step_ok = next((st for st in (now_step, now_step - 1, now_step + 1)
+                        if code.isdigit() and len(code) == 6 and hmac.compare_digest(totp.at(st * 30), code)), None)
+        if step_ok is None:
+            security.record_failure(con, ip)
+            step, error = "show2fa", "Code incorrect : vérifie l'heure du téléphone et réessaie."
+        else:
+            _, plain, hashed = security.new_user_secrets()
+            try:
+                create_account(con, inv["p_username"], inv["p_pw_hash"], inv["p_secret"], hashed, inv["token_hash"],
+                               used_step=step_ok)
+            except ValueError as e:
+                return render_template("invite.html", step="account", error=str(e)), 400
+            security.log.info("Compte créé par invitation ip=%s user=%r", ip, inv["p_username"])
+            return render_template("invite.html", step="done", username=inv["p_username"], codes=plain)
+    else:
+        error = None
+
+    if step == "show2fa" and inv["p_secret"]:
+        uri = pyotp.TOTP(inv["p_secret"]).provisioning_uri(name=inv["p_username"], issuer_name="ZikosCompta")
+        qr = Markup(segno.make(uri, error="m").svg_inline(scale=5, border=2, dark="#000", light="#fff"))
+        return render_template("invite.html", step="2fa", qr=qr, secret=inv["p_secret"],
+                               username=inv["p_username"], error=error)
+    return render_template("invite.html", step="account", error=None, username="")
 
 
 init_db()

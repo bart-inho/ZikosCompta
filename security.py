@@ -40,6 +40,10 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, pw_hash TEXT NOT NULL,
   totp_secret TEXT NOT NULL, last_totp_step INTEGER DEFAULT 0, recovery TEXT DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS login_attempts (ts INTEGER NOT NULL, ip TEXT NOT NULL);
+-- Invitations à usage unique (seul le hash du jeton est stocké) ; p_* = compte en cours de création
+CREATE TABLE IF NOT EXISTS invites (
+  token_hash TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL,
+  used_at INTEGER, used_by INTEGER, p_username TEXT, p_pw_hash TEXT, p_secret TEXT);
 """
 
 log = logging.getLogger("zikos.security")
@@ -111,7 +115,7 @@ def init_app(app, data_dir, get_db):
                 log.warning("CSRF refusé ip=%s path=%s", ip, request.path)
                 abort(400, description="csrf")
         # 3. authentification
-        if request.endpoint in ("static", "login"):
+        if request.endpoint in ("static", "login", "invite"):
             return
         if not session.get("uid"):
             return redirect(url_for("login", next=request.full_path if request.method == "GET" else None))
@@ -187,9 +191,7 @@ def init_app(app, data_dir, get_db):
                 con.commit()
                 log.info("Connexion réussie ip=%s", ip)
                 return redirect(safe_next(request.args.get("next")) or url_for("index"))
-            con.execute("INSERT INTO login_attempts VALUES (?,?)", (int(time.time()), ip))
-            con.execute("DELETE FROM login_attempts WHERE ts<?", (int(time.time()) - 86400,))
-            con.commit()
+            record_failure(con, ip)
             log.warning("Échec de connexion ip=%s user=%r", ip, username[:40])
             error = "Identifiants ou code invalides."
         return render_template("login.html", error=error)
@@ -219,6 +221,13 @@ def throttled(con, ip):
     n_ip = con.execute("SELECT COUNT(*) FROM login_attempts WHERE ip=? AND ts>?", (ip, now - LOGIN_FAIL_IP[1])).fetchone()[0]
     n_all = con.execute("SELECT COUNT(*) FROM login_attempts WHERE ts>?", (now - LOGIN_FAIL_ALL[1],)).fetchone()[0]
     return n_ip >= LOGIN_FAIL_IP[0] or n_all >= LOGIN_FAIL_ALL[0]
+
+
+def record_failure(con, ip):
+    """Échec (connexion ou invitation) : compte pour la limitation de throttled()."""
+    con.execute("INSERT INTO login_attempts VALUES (?,?)", (int(time.time()), ip))
+    con.execute("DELETE FROM login_attempts WHERE ts<?", (int(time.time()) - 86400,))
+    con.commit()
 
 
 def _h(code):
