@@ -14,6 +14,9 @@
     <div><label>Pays</label><input name="country" value="{{ c.country if c else 'CH' }}" maxlength="2"></div>
   </div>
   <label>E-mail</label><input name="email" type="email" value="{{ c.email if c }}">
-  <p><button>Enregistrer</button></p>
+  <p class="actions"><button>Enregistrer</button>
+    {% if c and not ndocs %}<button formaction="{{ url_for('client_delete', cid=c.id) }}" formnovalidate class="danger"
+      data-confirm="Supprimer le client « {{ c.name }} » ?">Supprimer</button>{% endif %}</p>
+  {% if c and ndocs %}<p class="muted">Ce client a {{ ndocs }} facture(s) ou devis : il ne peut pas être supprimé.</p>{% endif %}
 </form>
 {% endblock %}

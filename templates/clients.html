@@ -2,12 +2,16 @@
 {% block content %}
 <h1>Clients <a class="btn small" href="{{ url_for('client_edit') }}">+ Nouveau client</a></h1>
 <table>
-<tr><th>Nom</th><th>Adresse</th><th>E-mail</th></tr>
+<tr><th>Nom</th><th>Adresse</th><th>E-mail</th><th></th></tr>
 {% for c in clients %}
 <tr class="click" data-href="{{ url_for('client_edit', cid=c.id) }}">
   <td>{{ c.name }}{% if c.contact %}<br><span class="muted">{{ c.contact }}</span>{% endif %}</td>
-  <td>{{ c.street }} {{ c.house_no }}, {{ c.zip }} {{ c.city }}</td><td>{{ c.email }}</td></tr>
-{% else %}<tr><td colspan="3" class="muted">Aucun client pour l'instant.</td></tr>
+  <td>{{ c.street or '' }} {{ c.house_no or '' }}{% if c.zip or c.city %}, {{ c.zip or '' }} {{ c.city or '' }}{% endif %}</td><td>{{ c.email or '' }}</td>
+  <td class="n">{% if c.ndocs %}<span class="muted" title="Un client avec des factures ou devis ne peut pas être supprimé">{{ c.ndocs }} doc.</span>
+    {% else %}<form method="post" action="{{ url_for('client_delete', cid=c.id) }}" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="small light" data-confirm="Supprimer le client « {{ c.name }} » ?">Supprimer</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="4" class="muted">Aucun client pour l'instant.</td></tr>
 {% endfor %}
 </table>
 {% endblock %}

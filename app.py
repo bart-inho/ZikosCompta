@@ -5,14 +5,17 @@ import hmac
 import os
 import re
 import sqlite3
+import tempfile
 import time
+import zipfile
 from datetime import date, datetime, timedelta
 
 import pyotp
 import segno
 from werkzeug.security import generate_password_hash
+from werkzeug.utils import secure_filename
 from flask import (Flask, abort, g, redirect, render_template, request,
-                   send_from_directory, session, url_for, flash)
+                   send_file, send_from_directory, session, url_for, flash)
 from markupsafe import Markup
 
 import import_clubdesk as clubdesk
@@ -302,8 +305,26 @@ def index():
 # ---------------------------------------------------------------- Clients
 @app.route("/clients")
 def clients():
-    rows = db().execute("SELECT * FROM clients ORDER BY name").fetchall()
+    rows = db().execute("""SELECT c.*, (SELECT COUNT(*) FROM documents d WHERE d.client_id=c.id) ndocs
+                           FROM clients c ORDER BY c.name COLLATE NOCASE""").fetchall()
     return render_template("clients.html", clients=rows)
+
+
+@app.route("/clients/<int:cid>/supprimer", methods=["POST"])
+def client_delete(cid):
+    """Supprime un client sans facture ni devis. Les documents se conservent 10 ans :
+    un client qui en a reste dans la liste (sinon ses factures perdraient leur destinataire)."""
+    c = db().execute("SELECT * FROM clients WHERE id=?", (cid,)).fetchone()
+    if not c:
+        abort(404)
+    n = db().execute("SELECT COUNT(*) FROM documents WHERE client_id=?", (cid,)).fetchone()[0]
+    if n:
+        flash(f"« {c['name']} » a {n} facture(s) ou devis : impossible de le supprimer.")
+    else:
+        db().execute("DELETE FROM clients WHERE id=?", (cid,))
+        db().commit()
+        flash(f"Client « {c['name']} » supprimé.")
+    return redirect(url_for("clients"))
 
 
 @app.route("/clients/new", methods=["GET", "POST"])
@@ -319,7 +340,8 @@ def client_edit(cid=None):
             db().execute("INSERT INTO clients (name,contact,street,house_no,zip,city,country,email) VALUES (?,?,?,?,?,?,?,?)", vals)
         db().commit()
         return redirect(security.safe_next(request.args.get("next")) or url_for("clients"))
-    return render_template("client_form.html", c=c)
+    ndocs = db().execute("SELECT COUNT(*) FROM documents WHERE client_id=?", (cid,)).fetchone()[0] if c else 0
+    return render_template("client_form.html", c=c, ndocs=ndocs)
 
 
 # ---------------------------------------------------------------- Documents (factures / devis)
@@ -592,6 +614,41 @@ def report_data(year):
                 debtors=debtors, debtor_rows=debtor_rows, receipts=receipts, spendings=spendings)
 
 
+def _standalone(html):
+    """Page HTML autonome pour l'archive : sans script, icône ni barre d'outils de l'app."""
+    html = re.sub(r"<script\b[^>]*>.*?</script>", "", html, flags=re.S)
+    html = re.sub(r'<link rel="icon"[^>]*>', "", html)
+    return re.sub(r'<div class="noprint">.*?</div>', "", html, count=1, flags=re.S)
+
+
+@app.route("/export")
+def export_year():
+    """Archive ZIP d'une année : factures et devis (pages prêtes à imprimer en PDF), justificatifs des frais
+    de l'année et rapport « Bilan ». Pour la fiduciaire, l'archivage (10 ans) ou un changement d'outil."""
+    year = request.args.get("year", type=int) or date.today().year
+    if not 2000 <= year <= 2100:
+        abort(404)
+    root = os.path.realpath(receipts_dir())
+    buf = tempfile.SpooledTemporaryFile(max_size=50 * 1024 * 1024)
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        docs = db().execute("""SELECT id, kind, number FROM documents WHERE substr(doc_date,1,4)=? AND status!='brouillon'
+                               ORDER BY doc_date, number""", (str(year),)).fetchall()
+        for d in docs:
+            name = secure_filename(d["number"] or "") or f"{d['kind']}-{d['id']}"
+            z.writestr(f"{'factures' if d['kind'] == 'facture' else 'devis'}/{name}.html", _standalone(doc_print(d["id"])))
+        added = set()
+        for e in db().execute("SELECT receipt FROM expenses WHERE substr(exp_date,1,4)=? AND receipt IS NOT NULL", (str(year),)):
+            p = os.path.realpath(os.path.join(root, e["receipt"]))
+            # uniquement des fichiers du dossier du compte (jamais de chemin qui en sort)
+            if p.startswith(root + os.sep) and os.path.isfile(p) and p not in added:
+                added.add(p)
+                z.write(p, "justificatifs/" + os.path.relpath(p, root).replace(os.sep, "/"))
+        z.writestr(f"bilan-{year}.html", _standalone(render_template(
+            "report.html", r=report_data(year), s=settings(), printed=date.today().isoformat())))
+    buf.seek(0)
+    return send_file(buf, mimetype="application/zip", as_attachment=True, download_name=f"ZikosCompta-{year}.zip")
+
+
 @app.route("/rapport")
 def report():
     year = int(request.args.get("year", date.today().year))
@@ -729,7 +786,9 @@ def invite(token):
 
     if step == "show2fa" and inv["p_secret"]:
         uri = pyotp.TOTP(inv["p_secret"]).provisioning_uri(name=inv["p_username"], issuer_name="ZikosCompta")
-        qr = Markup(segno.make(uri, error="m").svg_inline(scale=5, border=2, dark="#000", light="#fff"))
+        # omitsize : viewBox au lieu d'une taille fixe, pour que le CSS mette tout le code à l'échelle sans le rogner ;
+        # border=4 : zone blanche réglementaire autour du code, nécessaire à certaines apps
+        qr = Markup(segno.make(uri, error="m").svg_inline(border=4, omitsize=True, dark="#000", light="#fff"))
         return render_template("invite.html", step="2fa", qr=qr, secret=inv["p_secret"],
                                username=inv["p_username"], error=error)
     return render_template("invite.html", step="account", error=None, username="")

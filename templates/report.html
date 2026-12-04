@@ -23,6 +23,7 @@ tr.sub td { font-weight:bold; border-top:.3mm solid #000; } tr.big td { font-wei
   <form><select name="year" data-autosubmit>
     {% for y in range(today[:4]|int + 1, 2024, -1) %}<option {{ 'selected' if y == r.year }}>{{ y }}</option>{% endfor %}</select></form>
   <button data-print>🖨 Imprimer / PDF</button>
+  <a href="{{ url_for('export_year', year=r.year) }}" title="Factures, devis, justificatifs et bilan">⬇ Archive ZIP</a>
   <a href="{{ url_for('index') }}">← retour</a>
 </div>
 

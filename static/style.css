@@ -123,7 +123,7 @@ textarea { min-height:76px; resize:vertical; }
 .auth button.passkey { margin:0 0 4px; }
 .auth .or { text-align:center; color:var(--muted); margin:10px 0; }
 .auth .qr { display:flex; justify-content:center; margin:10px 0; }
-.auth .qr svg { width:200px; height:200px; border-radius:8px; }
+.auth .qr svg { width:min(240px, 100%); height:auto; aspect-ratio:1; display:block; border-radius:8px; }
 .auth code, .auth .codes { word-break:break-all; font-family:ui-monospace,Menlo,monospace; }
 .auth .codes { background:var(--surface-2); border:1px solid var(--line); border-radius:8px; padding:10px 14px; line-height:1.7; }
 .auth .profiles form { margin:0 0 8px; }

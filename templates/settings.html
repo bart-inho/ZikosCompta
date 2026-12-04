@@ -66,6 +66,16 @@
 </div>
 {% endif %}
 
+<form method="get" action="{{ url_for('export_year') }}" class="card">
+  <h3>Télécharger mes documents</h3>
+  <p class="muted">Archive ZIP d'une année : factures et devis (à ouvrir dans le navigateur, puis imprimer en PDF),
+     justificatifs des frais et bilan. Pratique pour la fiduciaire et l'archivage (10 ans).</p>
+  <div class="row">
+    <div><label>Année</label><select name="year">{% for y in range(today[:4]|int, 2014, -1) %}<option>{{ y }}</option>{% endfor %}</select></div>
+    <div style="align-self:end"><button>⬇ Télécharger</button></div>
+  </div>
+</form>
+
 <form method="post" action="{{ url_for('import_clubdesk') }}" enctype="multipart/form-data" class="card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <h3>Importer depuis ClubDesk</h3>
