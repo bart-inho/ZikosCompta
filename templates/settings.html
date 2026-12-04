@@ -17,10 +17,20 @@
     <div><label>Prochain n° de facture</label><input name="next_invoice" type="number" value="{{ s.next_invoice }}"></div>
     <div><label>Prochain n° de devis</label><input name="next_quote" type="number" value="{{ s.next_quote }}"></div>
     <div><label>Prochain n° de frais</label><input name="next_expense" type="number" value="{{ s.next_expense }}"></div>
+    <div><label>Prochain n° de recette</label><input name="next_income" type="number" value="{{ s.next_income }}"></div>
   </div>
-  <label>Intro facture</label><textarea name="intro_facture">{{ s.intro_facture }}</textarea>
-  <label>Intro devis</label><textarea name="intro_devis">{{ s.intro_devis }}</textarea>
-  <label>Formule de politesse</label><input name="closing" value="{{ s.closing }}">
+  <label>Langue par défaut des factures, devis et du bilan</label>
+  <select name="doc_lang">{% for k, v in LANGS.items() %}<option value="{{ k }}" {{ 'selected' if s.doc_lang == k }}>{{ v }}</option>{% endfor %}</select>
+  <p class="muted">Chaque facture ou devis peut aussi être rédigé dans l'autre langue (choix dans le formulaire).</p>
+  <div class="tabs" role="tablist">{% for k, v in LANGS.items() %}
+    <button type="button" role="tab" class="light small" data-tab="texts-{{ k }}" aria-selected="{{ 'true' if loop.first else 'false' }}">{{ v }}</button>{% endfor %}
+  </div>
+  {% for k in LANGS %}{% set sfx = '' if k == 'fr' else '_' ~ k %}
+  <div id="texts-{{ k }}" role="tabpanel" {{ 'hidden' if not loop.first }}>
+    <label>Intro facture</label><textarea name="intro_facture{{ sfx }}">{{ s['intro_facture' ~ sfx] }}</textarea>
+    <label>Intro devis</label><textarea name="intro_devis{{ sfx }}">{{ s['intro_devis' ~ sfx] }}</textarea>
+    <label>Formule de politesse</label><input name="closing{{ sfx }}" value="{{ s['closing' ~ sfx] }}">
+  </div>{% endfor %}
   <h3>Compte bancaire</h3>
   <label>Pour l'activité, j'utilise</label>
   <select name="bank_mode">{% for k, v in BANK_MODES.items() %}<option value="{{ k }}" {{ 'selected' if s.bank_mode == k }}>{{ v }}</option>{% endfor %}</select>
@@ -69,7 +79,7 @@
 <form method="get" action="{{ url_for('export_year') }}" class="card">
   <h3>Télécharger mes documents</h3>
   <p class="muted">Archive ZIP d'une année : factures et devis (à ouvrir dans le navigateur, puis imprimer en PDF),
-     justificatifs des frais et bilan. Pratique pour la fiduciaire et l'archivage (10 ans).</p>
+     justificatifs des frais et des recettes, et bilan. Pratique pour la fiduciaire et l'archivage (10 ans).</p>
   <div class="row">
     <div><label>Année</label><select name="year">{% for y in range(today[:4]|int, 2014, -1) %}<option>{{ y }}</option>{% endfor %}</select></div>
     <div style="align-self:end"><button>⬇ Télécharger</button></div>

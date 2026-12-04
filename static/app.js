@@ -7,6 +7,14 @@ document.addEventListener('click', e => {
   if (conf && !confirm(conf.dataset.confirm)) { e.preventDefault(); return; }
   if (el.closest('[data-print]')) { print(); return; }
   if (el.closest('[data-add-row]')) { addRow(); return; }
+  const tab = el.closest('[data-tab]');
+  if (tab) { // onglets (Réglages : textes par langue)
+    tab.parentElement.querySelectorAll('[data-tab]').forEach(t => {
+      t.setAttribute('aria-selected', t === tab);
+      document.getElementById(t.dataset.tab).hidden = t !== tab;
+    });
+    return;
+  }
   const del = el.closest('[data-del-row]');
   if (del) { delRow(del); return; }
   const row = el.closest('tr[data-href]');
@@ -14,6 +22,12 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   if (e.target.matches('select[data-autosubmit]')) e.target.form.submit();
+  if (e.target.matches('select[data-intro-lang]')) { // langue du document : intro par défaut de cette langue
+    const intro = document.getElementById('intro'), opts = [...e.target.options];
+    // seulement si l'intro est vide ou encore celle d'une langue (jamais un texte modifié à la main)
+    if (!intro.value.trim() || opts.some(o => o.dataset.intro === intro.value))
+      intro.value = e.target.selectedOptions[0].dataset.intro;
+  }
 });
 
 // Éditeur de positions (formulaire facture / devis)

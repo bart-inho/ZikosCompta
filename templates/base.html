@@ -3,6 +3,7 @@
 {%- if name == 'home' %}<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>
 {%- elif name == 'invoice' %}<path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6M9 13h7M9 17h7"/>
 {%- elif name == 'quote' %}<path d="M4 4h16v12H8l-4 4z"/><path d="M8 9h8M8 12h5"/>
+{%- elif name == 'income' %}<path d="M12 3v14M6 11l6 6 6-6M4 21h16"/>
 {%- elif name == 'expense' %}<rect x="2" y="6" width="20" height="13" rx="2"/><path d="M2 10h20M6 15h4"/>
 {%- elif name == 'users' %}<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-4 3-6 7-6s7 2 7 6"/><path d="M16 4.5a3.5 3.5 0 010 7M22 20c0-3-2-5-5-5.7"/>
 {%- elif name == 'chart' %}<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>
@@ -41,6 +42,7 @@
       <a href="{{ url_for('doc_edit', kind='facture') }}" class="plus" title="Nouvelle facture" aria-label="Nouvelle facture">+</a>
     </div>
     <a href="{{ url_for('doc_list', kind='devis') }}" class="{{ 'active' if kind == 'devis' }}">{{ icon('quote') }}Devis</a>
+    <a href="{{ url_for('incomes') }}" class="{{ 'active' if ep in ('incomes', 'income_edit') }}">{{ icon('income') }}Recettes</a>
     <a href="{{ url_for('expenses') }}" class="{{ 'active' if ep in ('expenses', 'expense_edit') }}">{{ icon('expense') }}Frais</a>
     <a href="{{ url_for('clients') }}" class="{{ 'active' if ep in ('clients', 'client_edit') }}">{{ icon('users') }}Clients</a>
     <a href="{{ url_for('report') }}" class="{{ 'active' if ep == 'report' }}">{{ icon('chart') }}Bilan</a>

@@ -18,6 +18,7 @@ from flask import (Flask, abort, g, redirect, render_template, request,
                    send_file, send_from_directory, session, url_for, flash)
 from markupsafe import Markup
 
+import i18n
 import import_clubdesk as clubdesk
 import passkeys
 import security
@@ -34,18 +35,9 @@ LEGACY_RECEIPTS = os.path.join(BASE, "justificatifs")
 
 app = Flask(__name__)
 
-# Catégories volontairement simples
-LINE_CATS = {"prestation": "Prestation (revenu)", "defraiement": "Défraiement / frais refacturés"}
-EXPENSE_CATS = {
-    "transport": "Transports / déplacements",
-    "carburant": "Carburant",
-    "repas": "Repas",
-    "materiel": "Matériel (petit, < 1000 CHF)",
-    "investissement": "Matériel durable (investissement)",
-    "logiciel": "Logiciels / abonnements",
-    "local": "Loyer studio / local",
-    "autre": "Autres frais",
-}
+# Catégories volontairement simples (libellés de l'interface ; traductions des documents dans i18n.py)
+LINE_CATS = i18n.LINE_CATS["fr"]        # recettes : lignes de facture et recettes sur décompte
+EXPENSE_CATS = i18n.EXPENSE_CATS["fr"]  # « commission » : aussi les commissions retenues sur les décomptes
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
@@ -57,10 +49,15 @@ CREATE TABLE IF NOT EXISTS documents (
   number TEXT, client_id INTEGER REFERENCES clients(id), title TEXT,
   doc_date TEXT, due_date TEXT, event_date TEXT, intro TEXT,
   status TEXT NOT NULL DEFAULT 'brouillon',            -- facture: brouillon/envoyee/payee/annulee ; devis: brouillon/envoye/accepte/refuse
-  paid_date TEXT, source_id INTEGER);
+  paid_date TEXT, source_id INTEGER, lang TEXT DEFAULT 'fr');
 CREATE TABLE IF NOT EXISTS lines (
   id INTEGER PRIMARY KEY, doc_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
   pos INTEGER, description TEXT, qty REAL, unit_price REAL, category TEXT DEFAULT 'prestation');
+-- Recettes sans facture émise : le payeur envoie un décompte (SUISA, plateforme de cours, cachet…).
+-- gross = montant brut, fee = commission retenue par le payeur (comptée en frais), versé = gross - fee.
+CREATE TABLE IF NOT EXISTS incomes (
+  id INTEGER PRIMARY KEY, number TEXT, inc_date TEXT, payer TEXT, description TEXT, category TEXT,
+  gross REAL, fee REAL DEFAULT 0, receipt TEXT);
 CREATE TABLE IF NOT EXISTS expenses (
   id INTEGER PRIMARY KEY, number TEXT, exp_date TEXT, description TEXT, category TEXT,
   amount REAL, receipt TEXT, supplier TEXT);
@@ -68,7 +65,8 @@ CREATE TABLE IF NOT EXISTS expenses (
 CREATE TABLE IF NOT EXISTS years (year INTEGER PRIMARY KEY, opening_bank REAL DEFAULT 0, closing_bank REAL);
 """
 # Colonnes ajoutées après coup : ajoutées aux bases existantes au premier accès
-ADDED_COLUMNS = {"expenses": {"supplier": "TEXT"}, "years": {"closing_bank": "REAL"}}
+ADDED_COLUMNS = {"expenses": {"supplier": "TEXT"}, "years": {"closing_bank": "REAL"},
+                 "documents": {"lang": "TEXT DEFAULT 'fr'"}}
 BANK_MODES = {"mixte": "Un seul compte (privé et activité mélangés)",
               "separe": "Compte bancaire séparé pour l'activité"}
 
@@ -77,10 +75,10 @@ DEFAULT_SETTINGS = {
     "name": "Prénom Nom", "street": "Rue", "house_no": "1",
     "zip": "1000", "city": "Lausanne", "iban": "CH00 0000 0000 0000 0000 0",
     "email": "", "phone": "", "payment_days": "30",
-    "next_invoice": "1", "next_quote": "1", "next_expense": "1",
-    "intro_facture": "Pour le paiement de la facture dans le délai fixé, nous vous remercions d'avance.",
-    "intro_devis": "Nous avons le plaisir de vous soumettre l'offre suivante.",
-    "closing": "Meilleures salutations",
+    "next_invoice": "1", "next_quote": "1", "next_expense": "1", "next_income": "1",
+    # Langue par défaut des nouveaux documents et du bilan ; textes par langue (intro_facture, intro_facture_de…)
+    "doc_lang": "fr",
+    **{i18n.text_key(k, lg): v for lg, texts in i18n.DEFAULT_TEXTS.items() for k, v in texts.items()},
     # mixte : l'activité n'a pas de compte à elle (recettes = prélèvements, frais = apports)
     "bank_mode": "mixte",
 }
@@ -288,7 +286,8 @@ def ts(v):
 
 @app.context_processor
 def inject():
-    return {"LINE_CATS": LINE_CATS, "EXPENSE_CATS": EXPENSE_CATS, "BANK_MODES": BANK_MODES, "today": date.today().isoformat()}
+    return {"LINE_CATS": LINE_CATS, "EXPENSE_CATS": EXPENSE_CATS, "BANK_MODES": BANK_MODES, "LANGS": i18n.LANGS,
+            "today": date.today().isoformat()}
 
 
 # ---------------------------------------------------------------- Dashboard
@@ -371,11 +370,11 @@ def doc_edit(kind=None, did=None):
     if request.method == "POST":
         f = request.form
         fields = (f["client_id"] or None, f["title"].strip(), f["doc_date"], f.get("due_date") or None,
-                  f.get("event_date") or None, f.get("intro", ""))
+                  f.get("event_date") or None, f.get("intro", ""), i18n.lang(f.get("lang")))
         if d:
-            db().execute("UPDATE documents SET client_id=?,title=?,doc_date=?,due_date=?,event_date=?,intro=? WHERE id=?", fields + (did,))
+            db().execute("UPDATE documents SET client_id=?,title=?,doc_date=?,due_date=?,event_date=?,intro=?,lang=? WHERE id=?", fields + (did,))
         else:
-            cur = db().execute("INSERT INTO documents (kind,client_id,title,doc_date,due_date,event_date,intro) VALUES (?,?,?,?,?,?,?)", (kind,) + fields)
+            cur = db().execute("INSERT INTO documents (kind,client_id,title,doc_date,due_date,event_date,intro,lang) VALUES (?,?,?,?,?,?,?,?)", (kind,) + fields)
             did = cur.lastrowid
         db().execute("DELETE FROM lines WHERE doc_id=?", (did,))
         pos = 0
@@ -391,11 +390,14 @@ def doc_edit(kind=None, did=None):
         return redirect(url_for("doc_view", did=did))
     lines = db().execute("SELECT * FROM lines WHERE doc_id=? ORDER BY pos", (did,)).fetchall() if did else []
     today = date.today()
+    lg = i18n.lang(s.get("doc_lang"))
+    # Intro par défaut de chaque langue : le formulaire la change avec la langue (tant qu'elle n'est pas modifiée)
+    intros = {k: s.get(i18n.text_key("intro_" + kind, k), "") for k in i18n.LANGS}
     defaults = {"doc_date": today.isoformat(),
                 "due_date": (today + timedelta(days=int(s["payment_days"]))).isoformat(),
-                "intro": s["intro_" + kind]}
+                "intro": intros[lg], "lang": lg}
     cl = db().execute("SELECT * FROM clients ORDER BY name").fetchall()
-    return render_template("doc_form.html", d=d, kind=kind, lines=lines, clients=cl, defaults=defaults)
+    return render_template("doc_form.html", d=d, kind=kind, lines=lines, clients=cl, defaults=defaults, intros=intros)
 
 
 @app.route("/doc/<int:did>")
@@ -436,9 +438,11 @@ def doc_action(did):
     elif a == "to_facture":  # devis -> nouvelle facture brouillon
         s = settings()
         today = date.today()
-        cur = db().execute("""INSERT INTO documents (kind,client_id,title,doc_date,due_date,event_date,intro,source_id)
-            VALUES ('facture',?,?,?,?,?,?,?)""", (d["client_id"], d["title"], today.isoformat(),
-            (today + timedelta(days=int(s["payment_days"]))).isoformat(), d["event_date"], s["intro_facture"], did))
+        lg = i18n.lang(d["lang"])
+        cur = db().execute("""INSERT INTO documents (kind,client_id,title,doc_date,due_date,event_date,intro,source_id,lang)
+            VALUES ('facture',?,?,?,?,?,?,?,?)""", (d["client_id"], d["title"], today.isoformat(),
+            (today + timedelta(days=int(s["payment_days"]))).isoformat(), d["event_date"],
+            s.get(i18n.text_key("intro_facture", lg), ""), did, lg))
         new = cur.lastrowid
         db().execute("""INSERT INTO lines (doc_id,pos,description,qty,unit_price,category)
             SELECT ?,pos,description,qty,unit_price,category FROM lines WHERE doc_id=?""", (new, did))
@@ -454,16 +458,19 @@ def doc_action(did):
 def doc_print(did):
     d, c, lines = load_doc(did)
     s = settings()
+    lg = i18n.lang(d["lang"])
+    L = i18n.DOC[lg]
     total = doc_total(did)
     qr = None
     if d["kind"] == "facture" and total > 0:
-        qr = Markup(qr_svg(qr_payload(s, c, d, total)))
-    return render_template("doc_print.html", d=d, c=c, lines=lines, total=total, s=s, qr=qr)
+        qr = Markup(qr_svg(qr_payload(s, c, d, total, L["info_no"])))
+    return render_template("doc_print.html", d=d, c=c, lines=lines, total=total, s=s, qr=qr, L=L, lang=lg,
+                           closing=s.get(i18n.text_key("closing", lg), ""))
 
 
 # ---------------------------------------------------------------- QR-facture suisse
-def qr_payload(s, c, d, total):
-    info = f"N° de facture: {d['number'] or ''} {d['title'] or ''}".strip()[:140]
+def qr_payload(s, c, d, total, info_no="N° de facture"):
+    info = f"{info_no}: {d['number'] or ''} {d['title'] or ''}".strip()[:140]
     c = c or {}
     g_ = lambda k: (c[k] if c and c[k] else "")
     lines = [
@@ -542,6 +549,62 @@ def expense_edit(eid=None):
     return render_template("expense_form.html", e=e)
 
 
+# ---------------------------------------------------------------- Recettes sur décompte
+@app.route("/recettes")
+def incomes():
+    year = request.args.get("year", str(date.today().year))
+    rows = db().execute("SELECT * FROM incomes WHERE substr(inc_date,1,4)=? ORDER BY inc_date DESC, id DESC", (year,)).fetchall()
+    return render_template("incomes.html", rows=rows, year=year,
+                           gross=sum(r["gross"] for r in rows), fee=sum(r["fee"] or 0 for r in rows))
+
+
+@app.route("/recettes/new", methods=["GET", "POST"])
+@app.route("/recettes/<int:iid>", methods=["GET", "POST"])
+def income_edit(iid=None):
+    """Recette reçue sans facture émise : décompte SUISA, plateforme de cours, cachet payé par l'organisateur…
+    Brut en recette ; la commission retenue par le payeur est comptée en frais (catégorie « commission »)."""
+    e = db().execute("SELECT * FROM incomes WHERE id=?", (iid,)).fetchone() if iid else None
+    if iid and not e:
+        abort(404)
+    payers = [r[0] for r in db().execute(
+        "SELECT name FROM clients UNION SELECT payer FROM incomes WHERE payer!='' ORDER BY 1 COLLATE NOCASE")]
+    if request.method == "POST":
+        f = request.form
+        if f.get("delete") and e:
+            db().execute("DELETE FROM incomes WHERE id=?", (iid,))
+            db().commit()
+            flash("Recette supprimée (le justificatif reste dans le dossier).")
+            return redirect(url_for("incomes"))
+        if f["category"] not in LINE_CATS:
+            raise ValueError("catégorie")
+        datetime.strptime(f["inc_date"], "%Y-%m-%d")
+        gross, fee = float(f["gross"]), float(f.get("fee") or 0)
+        if gross <= 0 or not 0 <= fee <= gross:
+            flash("Montant brut positif, et commission entre 0 et le montant brut.")
+            return render_template("income_form.html", e=e, payers=payers), 400
+        number = e["number"] if e else f"E-{next_number('next_income'):03d}"
+        receipt = e["receipt"] if e else None
+        file = request.files.get("receipt")
+        if file and file.filename:
+            try:
+                receipt = security.save_receipt(file, f["inc_date"], number, f["description"], receipts_dir())
+            except ValueError as err:
+                flash(str(err))
+                return render_template("income_form.html", e=e, payers=payers), 400
+        vals = (number, f["inc_date"], f.get("payer", "").strip()[:80], f["description"].strip(), f["category"],
+                round(gross, 2), round(fee, 2), receipt)
+        if e:
+            db().execute("UPDATE incomes SET number=?,inc_date=?,payer=?,description=?,category=?,gross=?,fee=?,receipt=? WHERE id=?",
+                         vals + (iid,))
+        else:
+            db().execute("INSERT INTO incomes (number,inc_date,payer,description,category,gross,fee,receipt) VALUES (?,?,?,?,?,?,?,?)",
+                         vals)
+        db().commit()
+        flash(f"Recette {number} enregistrée.")
+        return redirect(url_for("income_edit") if f.get("again") else url_for("incomes"))
+    return render_template("income_form.html", e=e, payers=payers)
+
+
 @app.route("/justificatifs/<path:p>")
 def receipt(p):
     return send_from_directory(receipts_dir(), p, as_attachment=False)
@@ -550,7 +613,8 @@ def receipt(p):
 # ---------------------------------------------------------------- Rapports
 def report_data(year):
     """Comptabilité simplifiée (art. 957 al. 2 CO, art. 125 al. 2 LIFD), principe d'encaissement :
-    recettes = factures payées dans l'année, dépenses = frais payés dans l'année.
+    recettes = factures payées dans l'année + recettes sur décompte (brut), dépenses = frais payés dans l'année
+    + commissions retenues sur les décomptes (jamais passées par le compte : ni prélèvement ni apport).
     Compte mixte : l'activité n'a pas de compte bancaire, l'argent passe par le compte privé
       -> chaque recette est un prélèvement privé, chaque frais (et investissement) un apport privé.
     Compte séparé : prélèvements nets = ce qui manque sur le compte au 31.12 (solde réel saisi)."""
@@ -565,10 +629,14 @@ def report_data(year):
     income = {k: 0.0 for k in LINE_CATS}
     for r in inc:
         income[r["category"]] = r["t"]
+    for r in db().execute("SELECT category, SUM(gross) t FROM incomes WHERE substr(inc_date,1,4)=? GROUP BY category", (y,)):
+        income[r["category"]] = income.get(r["category"], 0.0) + r["t"]
+    fees = db().execute("SELECT COALESCE(SUM(fee),0) t FROM incomes WHERE substr(inc_date,1,4)=?", (y,)).fetchone()["t"]
     exp = db().execute("SELECT category, SUM(amount) t FROM expenses WHERE substr(exp_date,1,4)=? GROUP BY category", (y,)).fetchall()
     costs = {k: 0.0 for k in EXPENSE_CATS}
     for r in exp:
         costs[r["category"]] = r["t"]
+    costs["commission"] += fees
     invest = costs.pop("investissement")
     invest_before = db().execute("SELECT COALESCE(SUM(amount),0) t FROM expenses WHERE category='investissement' AND substr(exp_date,1,4)<?", (y,)).fetchone()["t"]
     total_income = sum(income.values())
@@ -586,8 +654,8 @@ def report_data(year):
 
     if mixed:
         bank_start = bank = 0.0
-        withdrawals = total_income              # recettes encaissées sur le compte privé
-        contributions = total_costs + invest    # frais et matériel payés avec l'argent privé
+        withdrawals = total_income - fees              # recettes versées sur le compte privé (net des commissions)
+        contributions = total_costs - fees + invest    # frais et matériel payés avec l'argent privé
         bank_estimated = False
     else:
         bank_start = opening
@@ -600,11 +668,21 @@ def report_data(year):
     capital_end = capital_start + result + contributions - withdrawals
 
     # Relevés détaillés (date, contrepartie, nature, montant)
-    receipts = [dict(d, total=doc_total(d["id"])) for d in db().execute(
+    receipts = [dict(d, total=doc_total(d["id"]), fee=0, statement=False) for d in db().execute(
         """SELECT d.id, d.number, d.paid_date, d.title, c.name cname FROM documents d LEFT JOIN clients c ON c.id=d.client_id
-           WHERE d.kind='facture' AND d.status='payee' AND substr(d.paid_date,1,4)=? ORDER BY d.paid_date, d.number""", (y,))]
-    spendings = db().execute("""SELECT number, exp_date, supplier, description, category, amount, receipt FROM expenses
-                                WHERE substr(exp_date,1,4)=? ORDER BY exp_date, number""", (y,)).fetchall()
+           WHERE d.kind='facture' AND d.status='payee' AND substr(d.paid_date,1,4)=?""", (y,))]
+    statements = db().execute("""SELECT number, inc_date, payer, description, gross, fee, receipt FROM incomes
+                                 WHERE substr(inc_date,1,4)=?""", (y,)).fetchall()
+    receipts += [dict(number=r["number"], paid_date=r["inc_date"], title=r["description"], cname=r["payer"],
+                      total=r["gross"], fee=r["fee"] or 0, statement=True, receipt=r["receipt"]) for r in statements]
+    receipts.sort(key=lambda d: (d["paid_date"] or "", d["number"] or ""))
+    spendings = [dict(r) for r in db().execute("""SELECT number, exp_date, supplier, description, category, amount, receipt
+                                                  FROM expenses WHERE substr(exp_date,1,4)=?""", (y,))]
+    # Commission retenue : une ligne de dépense par décompte (justificatif = le décompte)
+    spendings += [dict(number=r["number"], exp_date=r["inc_date"], supplier=r["payer"], description=r["description"],
+                       category="commission", amount=r["fee"], receipt=r["receipt"], fee_of=True)
+                  for r in statements if r["fee"]]
+    spendings.sort(key=lambda e: (e["exp_date"] or "", e["number"] or ""))
     return dict(year=year, mixed=mixed, opening=opening, income=income, costs=costs, invest=invest,
                 total_income=total_income, total_costs=total_costs, result=result,
                 bank=bank, bank_start=bank_start, bank_estimated=bank_estimated,
@@ -637,22 +715,29 @@ def export_year():
             name = secure_filename(d["number"] or "") or f"{d['kind']}-{d['id']}"
             z.writestr(f"{'factures' if d['kind'] == 'facture' else 'devis'}/{name}.html", _standalone(doc_print(d["id"])))
         added = set()
-        for e in db().execute("SELECT receipt FROM expenses WHERE substr(exp_date,1,4)=? AND receipt IS NOT NULL", (str(year),)):
+        for e in db().execute("""SELECT receipt FROM expenses WHERE substr(exp_date,1,4)=? AND receipt IS NOT NULL
+                                 UNION ALL SELECT receipt FROM incomes WHERE substr(inc_date,1,4)=? AND receipt IS NOT NULL""",
+                              (str(year), str(year))):
             p = os.path.realpath(os.path.join(root, e["receipt"]))
             # uniquement des fichiers du dossier du compte (jamais de chemin qui en sort)
             if p.startswith(root + os.sep) and os.path.isfile(p) and p not in added:
                 added.add(p)
                 z.write(p, "justificatifs/" + os.path.relpath(p, root).replace(os.sep, "/"))
-        z.writestr(f"bilan-{year}.html", _standalone(render_template(
-            "report.html", r=report_data(year), s=settings(), printed=date.today().isoformat())))
+        z.writestr(f"bilan-{year}.html", _standalone(render_report(year, settings().get("doc_lang"))))
     buf.seek(0)
     return send_file(buf, mimetype="application/zip", as_attachment=True, download_name=f"ZikosCompta-{year}.zip")
+
+
+def render_report(year, lang):
+    lg = i18n.lang(lang)
+    return render_template("report.html", r=report_data(year), s=settings(), printed=date.today().isoformat(),
+                           L=i18n.REPORT[lg], LC=i18n.LINE_CATS[lg], EC=i18n.EXPENSE_CATS[lg], lang=lg)
 
 
 @app.route("/rapport")
 def report():
     year = int(request.args.get("year", date.today().year))
-    return render_template("report.html", r=report_data(year), s=settings(), printed=date.today().isoformat())
+    return render_report(year, request.args.get("lang") or settings().get("doc_lang"))
 
 
 # ---------------------------------------------------------------- Réglages
@@ -661,10 +746,12 @@ def settings_page():
     if request.method == "POST":
         for k in DEFAULT_SETTINGS:
             if k in request.form:
-                if k in ("payment_days", "next_invoice", "next_quote", "next_expense"):
+                if k in ("payment_days", "next_invoice", "next_quote", "next_expense", "next_income"):
                     int(request.form[k])  # doit être un entier
                 if k == "bank_mode" and request.form[k] not in BANK_MODES:
                     raise ValueError("bank_mode")
+                if k == "doc_lang" and request.form[k] not in i18n.LANGS:
+                    raise ValueError("doc_lang")
                 db().execute("UPDATE settings SET value=? WHERE key=?", (request.form[k].strip(), k))
         if request.form.get("year"):
             closing = request.form.get("closing_bank", "").strip()
@@ -676,7 +763,7 @@ def settings_page():
         flash("Réglages enregistrés.")
         return redirect(url_for("settings_page"))
     yrs = db().execute("SELECT * FROM years ORDER BY year DESC").fetchall()
-    empty = not (db().execute("SELECT 1 FROM documents LIMIT 1").fetchone() or db().execute("SELECT 1 FROM expenses LIMIT 1").fetchone())
+    empty = not any(db().execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone() for t in ("documents", "expenses", "incomes"))
     pks = [] if security.LOCAL else auth_db().execute(
         "SELECT id, name, created, last_used FROM passkeys WHERE user_id=? ORDER BY created", (session["uid"],)).fetchall()
     return render_template("settings.html", s=settings(), years=yrs, can_import=empty, passkeys=pks)

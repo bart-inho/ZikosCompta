@@ -1,7 +1,7 @@
 <!doctype html>
-<html lang="fr"><head><meta charset="utf-8">
+<html lang="{{ lang }}"><head><meta charset="utf-8">
 <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
-<title>{{ 'Facture' if d.kind == 'facture' else 'Devis' }}-{{ d.number or 'brouillon' }}</title>
+<title>{{ L[d.kind] }}-{{ d.number or L.draft|lower }}</title>
 <style>
 @page { size:A4; margin:0; }
 * { box-sizing:border-box; }
@@ -33,54 +33,54 @@ table.pos tr.total td { font-weight:bold; border-top:.3mm solid #000; border-bot
 .noprint button { font-size:14px; padding:8px 14px; cursor:pointer; }
 </style><script src="{{ url_for('static', filename='app.js') }}" defer></script></head>
 <body>
-<div class="noprint"><button data-print>🖨 Imprimer / Enregistrer en PDF</button></div>
+<div class="noprint"><button data-print>🖨 {{ L.print }}</button></div>
 <div class="page">
   <div class="sender">{{ s.name }}, {{ s.street }} {{ s.house_no }}, {{ s.zip }} {{ s.city }}</div>
   {% if c %}<div class="addr">{{ c.name }}<br>{% if c.contact %}{{ c.contact }}<br>{% endif %}{{ c.street }} {{ c.house_no }}<br>{{ c.zip }} {{ c.city }}</div>{% endif %}
   <table class="meta">
-    <tr><td>{{ 'Numéro de facture' if d.kind == 'facture' else 'Numéro de devis' }}:</td><td>{{ d.number or 'BROUILLON' }}</td></tr>
-    <tr><td>Date:</td><td>{{ d.doc_date|dch }}</td></tr>
-    {% if d.kind == 'facture' %}<tr><td>Payable jusqu'au:</td><td>{{ d.due_date|dch }}</td></tr>
-    {% else %}<tr><td>Valable jusqu'au:</td><td>{{ d.due_date|dch if d.due_date }}</td></tr>{% endif %}
-    {% if d.event_date %}<tr><td>Date de l'événement:</td><td>{{ d.event_date }}</td></tr>{% endif %}
+    <tr><td>{{ L['no_' ~ d.kind] }}:</td><td>{{ d.number or L.draft }}</td></tr>
+    <tr><td>{{ L.date }}:</td><td>{{ d.doc_date|dch }}</td></tr>
+    {% if d.kind == 'facture' %}<tr><td>{{ L.due }}:</td><td>{{ d.due_date|dch }}</td></tr>
+    {% else %}<tr><td>{{ L.valid }}:</td><td>{{ d.due_date|dch if d.due_date }}</td></tr>{% endif %}
+    {% if d.event_date %}<tr><td>{{ L.event }}:</td><td>{{ d.event_date }}</td></tr>{% endif %}
   </table>
   <div class="body">
     <h2>{{ d.title }}</h2>
     <div>{{ d.intro or '' }}</div>
     <table class="pos">
-      <tr><th>Pos</th><th>Description</th><th class="r">Quantité</th><th class="r">Prix unitaire</th><th class="r">Prix (CHF)</th></tr>
+      <tr><th>{{ L.pos }}</th><th>{{ L.desc }}</th><th class="r">{{ L.qty }}</th><th class="r">{{ L.unit }}</th><th class="r">{{ L.price }}</th></tr>
       {% for l in lines %}<tr><td class="r">{{ l.pos }}</td><td>{{ l.description }}</td><td class="r">{{ '%.2f'|format(l.qty) }}</td>
         <td class="r">{{ '%.2f'|format(l.unit_price) }}</td><td class="r">{{ '%.2f'|format(l.qty*l.unit_price) }}</td></tr>{% endfor %}
-      <tr class="total"><td></td><td>Total</td><td></td><td></td><td class="r">{{ '%.2f'|format(total) }}</td></tr>
+      <tr class="total"><td></td><td>{{ L.total }}</td><td></td><td></td><td class="r">{{ '%.2f'|format(total) }}</td></tr>
     </table>
-    <div>{{ s.closing }}<br>{{ s.name }}</div>
+    <div>{{ closing }}<br>{{ s.name }}</div>
   </div>
 
   {% if qr %}
   <div class="qr">
     <div class="rec">
-      <h3>Récépissé</h3>
-      <div class="t">Compte / Payable à</div>
+      <h3>{{ L.receipt }}</h3>
+      <div class="t">{{ L.account }}</div>
       <div class="v">{{ s.iban }}<br>{{ s.name }}<br>{{ s.street }} {{ s.house_no }}<br>{{ s.zip }} {{ s.city }}</div>
-      {% if c %}<div class="t">Payable par</div>
+      {% if c %}<div class="t">{{ L.payer }}</div>
       <div class="v">{{ c.name }}<br>{{ c.street }} {{ c.house_no }}<br>{{ c.zip }} {{ c.city }}</div>{% endif %}
-      <div class="amt"><div><div class="t">Monnaie</div><div class="v">CHF</div></div>
-        <div><div class="t">Montant</div><div class="v">{{ '%.2f'|format(total) }}</div></div></div>
-      <div class="depot">Point de dépôt</div>
+      <div class="amt"><div><div class="t">{{ L.currency }}</div><div class="v">CHF</div></div>
+        <div><div class="t">{{ L.amount }}</div><div class="v">{{ '%.2f'|format(total) }}</div></div></div>
+      <div class="depot">{{ L.depot }}</div>
     </div>
     <div class="pay">
       <div class="left">
-        <h3>Section paiement</h3>
+        <h3>{{ L.payment }}</h3>
         {{ qr }}
-        <div class="amt"><div><div class="t">Monnaie</div><div class="v">CHF</div></div>
-          <div><div class="t">Montant</div><div class="v">{{ '%.2f'|format(total) }}</div></div></div>
+        <div class="amt"><div><div class="t">{{ L.currency }}</div><div class="v">CHF</div></div>
+          <div><div class="t">{{ L.amount }}</div><div class="v">{{ '%.2f'|format(total) }}</div></div></div>
       </div>
       <div>
-        <div class="t">Compte / Payable à</div>
+        <div class="t">{{ L.account }}</div>
         <div class="v">{{ s.iban }}<br>{{ s.name }}<br>{{ s.street }} {{ s.house_no }}<br>{{ s.zip }} {{ s.city }}</div>
-        <div class="t">Informations supplémentaires</div>
-        <div class="v">N° de facture: {{ d.number }}<br>{{ d.title }}</div>
-        {% if c %}<div class="t">Payable par</div>
+        <div class="t">{{ L.info }}</div>
+        <div class="v">{{ L.info_no }}: {{ d.number }}<br>{{ d.title }}</div>
+        {% if c %}<div class="t">{{ L.payer }}</div>
         <div class="v">{{ c.name }}<br>{{ c.street }} {{ c.house_no }}<br>{{ c.zip }} {{ c.city }}</div>{% endif %}
       </div>
     </div>

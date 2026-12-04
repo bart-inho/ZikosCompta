@@ -15,9 +15,11 @@
     <div><label>Payable jusqu'au</label><input type="date" name="due_date" value="{{ d.due_date if d else defaults.due_date }}"></div>
     {% endif %}
     <div><label>Date(s) de l'événement</label><input name="event_date" placeholder="ex. 06.06.2026" value="{{ d.event_date if d and d.event_date }}"></div>
+    <div><label>Langue du document</label>
+      <select name="lang" data-intro-lang>{% for k, v in LANGS.items() %}<option value="{{ k }}" data-intro="{{ intros[k] }}" {{ 'selected' if (d.lang if d else defaults.lang) == k }}>{{ v }}</option>{% endfor %}</select></div>
   </div>
   <label>Motif / titre</label><input name="title" required placeholder="ex. Concert @ Festival 2026" value="{{ d.title if d }}">
-  <label>Texte d'introduction</label><textarea name="intro">{{ d.intro if d else defaults.intro }}</textarea>
+  <label>Texte d'introduction</label><textarea name="intro" id="intro">{{ d.intro if d else defaults.intro }}</textarea>
 
   <h3>Positions</h3>
   <table id="lines">

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ 'Recette ' ~ e.number if e else 'Nouvelle recette sur décompte' }}</h1>
+<form method="post" enctype="multipart/form-data" class="card"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="row">
+    <div><label>Date d'encaissement</label><input type="date" name="inc_date" required value="{{ e.inc_date if e else today }}"></div>
+    <div><label>Montant brut CHF</label><input type="number" step="0.01" min="0.01" name="gross" required value="{{ e.gross if e }}" autofocus></div>
+    <div><label>Commission retenue CHF</label><input type="number" step="0.01" min="0" name="fee" value="{{ e.fee if e and e.fee }}" placeholder="0.00"></div>
+  </div>
+  <div class="row">
+    <div><label>Payeur</label><input name="payer" maxlength="80" list="payers" value="{{ e.payer or '' if e }}" placeholder="ex. SUISA">
+      <datalist id="payers">{% for p in payers %}<option value="{{ p }}">{% endfor %}</datalist></div>
+    <div style="flex:2"><label>Description / référence du décompte</label>
+      <input name="description" required value="{{ e.description if e }}" placeholder="ex. SUISA décompte 2/2026"></div>
+    <div><label>Catégorie</label>
+      <select name="category">{% for k, v in LINE_CATS.items() %}<option value="{{ k }}" {{ 'selected' if (e and e.category == k) or (not e and k == 'prestation') }}>{{ v }}</option>{% endfor %}</select></div>
+  </div>
+  <label>Décompte (photo ou PDF) {% if e and e.receipt %}— actuel : <a href="{{ url_for('receipt', p=e.receipt) }}" target="_blank">{{ e.receipt }}</a>{% endif %}</label>
+  <input type="file" name="receipt" accept="image/*,application/pdf">
+  <p class="muted">Saisis le montant brut du décompte. Si le payeur a retenu une commission (plateforme, société de gestion),
+    indique-la : le brut compte en recette et la commission en frais. Sans commission, laisse le champ vide.</p>
+  <p class="actions">
+    <button>Enregistrer</button>
+    {% if not e %}<button name="again" value="1" class="light">Enregistrer + nouvelle</button>{% endif %}
+    {% if e %}<button name="delete" value="1" class="danger" formnovalidate data-confirm="Supprimer cette recette ?">Supprimer</button>{% endif %}
+  </p>
+</form>
+{% endblock %}

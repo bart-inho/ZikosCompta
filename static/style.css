@@ -147,4 +147,7 @@ textarea { min-height:76px; resize:vertical; }
 @media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
 @media print { .side, .topbar { display:none; } main { padding:0; } }
 
+.tabs { display:flex; gap:6px; margin:16px 0 0; }
+.tabs [aria-selected=true] { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); }
+
 [hidden] { display:none !important; }
