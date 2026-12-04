@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Réglages</h1>
+{% if unset %}<div class="flash" role="status">Complète tes coordonnées{{ ' et ton IBAN' if 'iban' in unset }} : elles figurent
+  sur chaque facture et dans la QR-facture (sans elles, la banque refuse le paiement).</div>{% endif %}
 <form method="post" class="card"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <h3>Mes coordonnées (en-tête et QR-facture)</h3>
   <label>Nom</label><input name="name" value="{{ s.name }}">
@@ -10,18 +12,27 @@
     <div><label>NPA</label><input name="zip" value="{{ s.zip }}"></div>
     <div style="flex:2"><label>Localité</label><input name="city" value="{{ s.city }}"></div>
   </div>
-  <label>IBAN</label><input name="iban" value="{{ s.iban }}">
-  <h3>Factures</h3>
+  <label>IBAN</label><input name="iban" value="{{ s.iban }}" placeholder="CH93 0076 2011 6238 5295 7">
+  <p class="muted">IBAN normal du compte (pas un QR-IBAN). Il est vérifié à l'enregistrement.</p>
+  <h3>Factures et devis</h3>
   <div class="row">
-    <div><label>Délai de paiement (jours)</label><input name="payment_days" type="number" value="{{ s.payment_days }}"></div>
-    <div><label>Prochain n° de facture</label><input name="next_invoice" type="number" value="{{ s.next_invoice }}"></div>
-    <div><label>Prochain n° de devis</label><input name="next_quote" type="number" value="{{ s.next_quote }}"></div>
-    <div><label>Prochain n° de frais</label><input name="next_expense" type="number" value="{{ s.next_expense }}"></div>
-    <div><label>Prochain n° de recette</label><input name="next_income" type="number" value="{{ s.next_income }}"></div>
+    <div><label>Préfixe des factures</label><input name="prefix_invoice" maxlength="12" value="{{ s.prefix_invoice }}" placeholder="ex. 2026-"></div>
+    <div><label>Prochain n° de facture</label><input name="next_invoice" type="number" min="1" required value="{{ s.next_invoice }}"></div>
+    <div><label>Préfixe des devis</label><input name="prefix_quote" maxlength="12" value="{{ s.prefix_quote }}" placeholder="ex. D-"></div>
+    <div><label>Prochain n° de devis</label><input name="next_quote" type="number" min="1" required value="{{ s.next_quote }}"></div>
+  </div>
+  <p class="muted">Prochaine facture : <b>{{ s.prefix_invoice }}{{ s.next_invoice }}</b> · prochain devis : <b>{{ s.prefix_quote }}{{ s.next_quote }}</b>.
+    Le numéro est attribué quand tu valides un brouillon.</p>
+  <div class="row">
+    <div><label>Délai de paiement (jours)</label><input name="payment_days" type="number" min="0" required value="{{ s.payment_days }}"></div>
+    <div><label>Prochain n° de frais</label><input name="next_expense" type="number" min="1" required value="{{ s.next_expense }}"></div>
+    <div><label>Prochain n° de recette</label><input name="next_income" type="number" min="1" required value="{{ s.next_income }}"></div>
   </div>
   <label>Langue par défaut des factures, devis et du bilan</label>
   <select name="doc_lang">{% for k, v in LANGS.items() %}<option value="{{ k }}" {{ 'selected' if s.doc_lang == k }}>{{ v }}</option>{% endfor %}</select>
-  <p class="muted">Chaque facture ou devis peut aussi être rédigé dans l'autre langue (choix dans le formulaire).</p>
+  <p class="muted">Chaque facture ou devis peut aussi être rédigé dans l'autre langue (choix dans le formulaire).
+    Les textes ci-dessous servent pour les nouveaux documents et les brouillons ; une facture déjà émise garde son texte
+    d'introduction (modifiable dans la facture tant qu'elle n'est pas payée).</p>
   <div class="tabs" role="tablist">{% for k, v in LANGS.items() %}
     <button type="button" role="tab" class="light small" data-tab="texts-{{ k }}" aria-selected="{{ 'true' if loop.first else 'false' }}">{{ v }}</button>{% endfor %}
   </div>

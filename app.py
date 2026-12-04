@@ -76,6 +76,8 @@ DEFAULT_SETTINGS = {
     "zip": "1000", "city": "Lausanne", "iban": "CH00 0000 0000 0000 0000 0",
     "email": "", "phone": "", "payment_days": "30",
     "next_invoice": "1", "next_quote": "1", "next_expense": "1", "next_income": "1",
+    # Préfixe des numéros (ex. « 2026- » -> 2026-42) ; « D- » : valeur historique des devis
+    "prefix_invoice": "", "prefix_quote": "D-",
     # Langue par défaut des nouveaux documents et du bilan ; textes par langue (intro_facture, intro_facture_de…)
     "doc_lang": "fr",
     **{i18n.text_key(k, lg): v for lg, texts in i18n.DEFAULT_TEXTS.items() for k, v in texts.items()},
@@ -403,7 +405,9 @@ def doc_edit(kind=None, did=None):
 @app.route("/doc/<int:did>")
 def doc_view(did):
     d, c, lines = load_doc(did)
-    return render_template("doc_view.html", d=d, c=c, lines=lines, total=doc_total(did))
+    s = settings()
+    unset = any(s.get(k) == DEFAULT_SETTINGS[k] for k in ("name", "street", "zip", "city", "iban"))
+    return render_template("doc_view.html", d=d, c=c, lines=lines, total=doc_total(did), unset=unset)
 
 
 def load_doc(did):
@@ -419,9 +423,9 @@ def doc_action(did):
     a = request.form["action"]
     if a == "emettre":  # attribue le numéro définitif
         if not d["number"]:
-            key = "next_invoice" if d["kind"] == "facture" else "next_quote"
-            prefix = "" if d["kind"] == "facture" else "D-"
-            db().execute("UPDATE documents SET number=? WHERE id=?", (f"{prefix}{next_number(key)}", did))
+            kind = "invoice" if d["kind"] == "facture" else "quote"
+            prefix = settings().get("prefix_" + kind, "")
+            db().execute("UPDATE documents SET number=? WHERE id=?", (f"{prefix}{next_number('next_' + kind)}", did))
         db().execute("UPDATE documents SET status=? WHERE id=?", ("envoyee" if d["kind"] == "facture" else "envoye", did))
     elif a == "payee":
         db().execute("UPDATE documents SET status='payee', paid_date=? WHERE id=?", (request.form.get("paid_date") or date.today().isoformat(), did))
@@ -741,32 +745,90 @@ def report():
 
 
 # ---------------------------------------------------------------- Réglages
+def iban_problem(iban):
+    """Message d'erreur si l'IBAN ne peut pas servir sur une QR-facture, sinon None."""
+    v = iban.replace(" ", "").upper()
+    if not re.fullmatch(r"(CH|LI)\d{7}[0-9A-Z]{12}", v):
+        return "IBAN : un IBAN suisse ou liechtensteinois de 21 caractères (CH.. .... .... .... .... .)."
+    if int("".join(str(int(ch, 36)) for ch in v[4:] + v[:4])) % 97 != 1:
+        return "IBAN : la clé de contrôle ne correspond pas (faute de frappe ?)."
+    if 30000 <= int(v[4:9]) <= 31999:
+        return "IBAN : c'est un QR-IBAN (il exige une référence QR) ; utilise l'IBAN normal du compte."
+    return None
+
+
+NUMBER_FIELDS = {"payment_days": "Délai de paiement", "next_invoice": "Prochain n° de facture",
+                 "next_quote": "Prochain n° de devis", "next_expense": "Prochain n° de frais",
+                 "next_income": "Prochain n° de recette"}
+
+
+def settings_errors(f):
+    """Liste des erreurs de saisie (vide si tout est valable). Rien n'est enregistré s'il y en a."""
+    errs = []
+    for k, label in NUMBER_FIELDS.items():
+        if k in f and not re.fullmatch(r"\d{1,6}", f[k].strip()):
+            errs.append(f"{label} : un nombre entier (sans lettres) ; le préfixe se règle à côté.")
+    for k in ("prefix_invoice", "prefix_quote"):
+        if k in f and not re.fullmatch(r"[A-Za-z0-9._/-]{0,12}", f[k].strip()):
+            errs.append("Préfixe : 12 caractères max. (lettres, chiffres, - _ . /).")
+    # l'IBAN d'exemple reste accepté (compte pas encore configuré : signalé en haut des Réglages)
+    if "iban" in f and f["iban"].strip() != DEFAULT_SETTINGS["iban"] and (p := iban_problem(f["iban"])):
+        errs.append(p)
+    if f.get("bank_mode", "mixte") not in BANK_MODES or f.get("doc_lang", "fr") not in i18n.LANGS:
+        errs.append("Choix invalide.")
+    if f.get("year"):
+        try:
+            if not 2000 <= int(f["year"]) <= 2100:
+                raise ValueError
+            float(f.get("opening_bank") or 0)
+            float(f.get("closing_bank") or 0)
+        except ValueError:
+            errs.append("Compte bancaire : année (ex. 2026) et soldes en chiffres (ex. 1234.50).")
+    return errs
+
+
 @app.route("/reglages", methods=["GET", "POST"])
 def settings_page():
+    s = settings()
     if request.method == "POST":
+        f = request.form
+        errs = settings_errors(f)
+        if errs:  # on réaffiche ce qui a été saisi, pour corriger sans tout retaper
+            for e in errs:
+                flash(e)
+            s = {**s, **{k: f[k] for k in DEFAULT_SETTINGS if k in f}}
+            return settings_render(s), 400
         for k in DEFAULT_SETTINGS:
-            if k in request.form:
-                if k in ("payment_days", "next_invoice", "next_quote", "next_expense", "next_income"):
-                    int(request.form[k])  # doit être un entier
-                if k == "bank_mode" and request.form[k] not in BANK_MODES:
-                    raise ValueError("bank_mode")
-                if k == "doc_lang" and request.form[k] not in i18n.LANGS:
-                    raise ValueError("doc_lang")
-                db().execute("UPDATE settings SET value=? WHERE key=?", (request.form[k].strip(), k))
-        if request.form.get("year"):
-            closing = request.form.get("closing_bank", "").strip()
+            if k in f:
+                v = f[k].strip()
+                if k == "iban":  # format lisible : CH93 0076 2011 6238 5295 7
+                    v = " ".join(re.findall(".{1,4}", v.replace(" ", "").upper()))
+                if k.startswith("intro_") and s.get(k) != v:
+                    # Les brouillons qui ont encore l'ancien texte prennent le nouveau (les documents émis gardent le leur)
+                    kind, _, lg = k[len("intro_"):].partition("_")
+                    db().execute("""UPDATE documents SET intro=? WHERE kind=? AND status='brouillon'
+                                    AND COALESCE(lang,'fr')=? AND intro=?""", (v, kind, lg or "fr", s.get(k)))
+                db().execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                             (k, v))
+        if f.get("year"):
+            closing = f.get("closing_bank", "").strip()
             db().execute("""INSERT INTO years (year, opening_bank, closing_bank) VALUES (?,?,?) ON CONFLICT(year)
                             DO UPDATE SET opening_bank=excluded.opening_bank, closing_bank=excluded.closing_bank""",
-                         (int(request.form["year"]), float(request.form.get("opening_bank") or 0),
-                          float(closing) if closing else None))
+                         (int(f["year"]), float(f.get("opening_bank") or 0), float(closing) if closing else None))
         db().commit()
         flash("Réglages enregistrés.")
         return redirect(url_for("settings_page"))
+    return settings_render(s)
+
+
+def settings_render(s):
     yrs = db().execute("SELECT * FROM years ORDER BY year DESC").fetchall()
     empty = not any(db().execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone() for t in ("documents", "expenses", "incomes"))
     pks = [] if security.LOCAL else auth_db().execute(
         "SELECT id, name, created, last_used FROM passkeys WHERE user_id=? ORDER BY created", (session["uid"],)).fetchall()
-    return render_template("settings.html", s=settings(), years=yrs, can_import=empty, passkeys=pks)
+    # Coordonnées encore celles d'exemple : les factures et la QR-facture seraient fausses
+    unset = [k for k in ("name", "street", "zip", "city", "iban") if s.get(k) == DEFAULT_SETTINGS[k]]
+    return render_template("settings.html", s=s, years=yrs, can_import=empty, passkeys=pks, unset=unset)
 
 
 @app.route("/reglages/import-clubdesk", methods=["POST"])

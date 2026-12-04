@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>{{ d.kind|capitalize }} {{ d.number or '(brouillon)' }} <span class="badge {{ d.status }}">{{ d.status }}</span></h1>
+{% if unset %}<div class="flash" role="status">Tes coordonnées ou ton IBAN sont encore ceux d'exemple :
+  complète-les dans <a href="{{ url_for('settings_page') }}">Réglages</a> avant d'envoyer la facture.</div>{% endif %}
 <div class="card">
   <b>{{ d.title }}</b><br>
   {% if c %}{{ c.name }} — {{ c.street }} {{ c.house_no }}, {{ c.zip }} {{ c.city }}<br>{% endif %}
