@@ -304,11 +304,38 @@ def index():
 
 
 # ---------------------------------------------------------------- Clients
+def client_stats(today=None):
+    """Tableau de bord des clients. Comptent les factures émises (ni brouillon ni annulée), à leur date de facture ;
+    montant = total facturé."""
+    today = today or date.today()
+    y = str(today.year)
+    m = today.month - 6  # même jour, 6 mois plus tôt (au plus le dernier jour du mois visé)
+    yy, mm = (today.year, m) if m > 0 else (today.year - 1, m + 12)
+    since = date(yy, mm, min(today.day, 28 if mm == 2 else 30 if mm in (4, 6, 9, 11) else 31)).isoformat()
+
+    def top(where="", args=(), order="n DESC, total DESC", limit=3):
+        return db().execute(f"""
+            SELECT c.id, c.name, COUNT(*) n, SUM(t.total) total, MIN(d.doc_date) first FROM documents d
+            JOIN clients c ON c.id=d.client_id
+            JOIN (SELECT doc_id, COALESCE(SUM(qty*unit_price),0) total FROM lines GROUP BY doc_id) t ON t.doc_id=d.id
+            WHERE d.kind='facture' AND d.status NOT IN ('brouillon','annulee') {where}
+            GROUP BY c.id ORDER BY {order}, c.name COLLATE NOCASE LIMIT {int(limit)}""", args).fetchall()
+
+    year_rows = top("AND substr(d.doc_date,1,4)=?", (y,), limit=10**6)
+    # Nouveau client : sa toute première facture émise date de cette année
+    firsts = {r["id"]: r["first"] for r in top(limit=10**6)}
+    return dict(year=today.year, since=since,
+                year_count=len(year_rows), year_total=sum(r["total"] for r in year_rows),
+                new_count=sum(1 for r in year_rows if (firsts.get(r["id"]) or "")[:4] == y),
+                recurring=top("AND d.doc_date>=?", (since,)),
+                best=top(order="total DESC, n DESC"))
+
+
 @app.route("/clients")
 def clients():
     rows = db().execute("""SELECT c.*, (SELECT COUNT(*) FROM documents d WHERE d.client_id=c.id) ndocs
                            FROM clients c ORDER BY c.name COLLATE NOCASE""").fetchall()
-    return render_template("clients.html", clients=rows)
+    return render_template("clients.html", clients=rows, st=client_stats())
 
 
 @app.route("/clients/<int:cid>/supprimer", methods=["POST"])

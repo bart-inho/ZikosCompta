@@ -1,6 +1,29 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Clients <a class="btn small" href="{{ url_for('client_edit') }}">+ Nouveau client</a></h1>
+<div class="grid">
+  <div class="card kpi"><div class="l">Clients {{ st.year }}</div><div class="v">{{ st.year_count }}</div>
+    <div class="muted">facturés cette année · {{ st.year_total|chf }} CHF</div></div>
+  <div class="card kpi ok"><div class="l">Nouveaux clients {{ st.year }}</div><div class="v">{{ st.new_count }}</div>
+    <div class="muted">première facture cette année</div></div>
+</div>
+<div class="grid">
+  <div class="card">
+    <h3>Les plus réguliers · 6 derniers mois</h3>
+    {% if st.recurring %}<table>
+      {% for r in st.recurring %}<tr class="click" data-href="{{ url_for('client_edit', cid=r.id) }}">
+        <td>{{ loop.index }}. {{ r.name }}</td><td class="n">{{ r.n }} facture{{ 's' if r.n > 1 }}</td></tr>{% endfor %}
+    </table>{% else %}<p class="muted">Aucune facture depuis le {{ st.since|dch }}.</p>{% endif %}
+  </div>
+  <div class="card">
+    <h3>Top 3 · toutes périodes</h3>
+    {% if st.best %}<table>
+      {% for r in st.best %}<tr class="click" data-href="{{ url_for('client_edit', cid=r.id) }}">
+        <td>{{ loop.index }}. {{ r.name }}<br><span class="muted">{{ r.n }} facture{{ 's' if r.n > 1 }}</span></td>
+        <td class="n">{{ r.total|chf }} CHF</td></tr>{% endfor %}
+    </table>{% else %}<p class="muted">Aucune facture émise pour l'instant.</p>{% endif %}
+  </div>
+</div>
 <table>
 <tr><th>Nom</th><th>Adresse</th><th>E-mail</th><th></th></tr>
 {% for c in clients %}
