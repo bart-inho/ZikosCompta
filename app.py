@@ -407,7 +407,9 @@ def doc_view(did):
     d, c, lines = load_doc(did)
     s = settings()
     unset = any(s.get(k) == DEFAULT_SETTINGS[k] for k in ("name", "street", "zip", "city", "iban"))
-    return render_template("doc_view.html", d=d, c=c, lines=lines, total=doc_total(did), unset=unset)
+    default_due = (date.today() + timedelta(days=int(s["payment_days"]))).isoformat()  # facture créée depuis un devis
+    return render_template("doc_view.html", d=d, c=c, lines=lines, total=doc_total(did), unset=unset,
+                           default_due=default_due)
 
 
 def load_doc(did):
@@ -439,18 +441,21 @@ def doc_action(did):
         # Facture annulée par erreur : de nouveau envoyée (ou brouillon si elle n'a jamais été numérotée)
         db().execute("UPDATE documents SET status=? WHERE id=?", ("envoyee" if d["number"] else "brouillon", did))
         flash("Facture réactivée.")
-    elif a == "supprimer" and d["status"] in ("brouillon", "annulee"):
+    elif a == "supprimer" and (d["status"] in ("brouillon", "annulee") or d["kind"] == "devis"):
+        # Un devis n'entre pas dans la compta : supprimable à tout stade (la facture qui en est issue reste)
         db().execute("DELETE FROM documents WHERE id=?", (did,))
         db().commit()
-        flash(f"Facture {d['number']} supprimée." if d["number"] else "Brouillon supprimé.")
+        what = "Facture" if d["kind"] == "facture" else "Devis"
+        flash(f"{what} {d['number']} supprimé{'e' if d['kind'] == 'facture' else ''}." if d["number"] else "Brouillon supprimé.")
         return redirect(url_for("doc_list", kind=d["kind"]))
     elif a == "to_facture":  # devis -> nouvelle facture brouillon
         s = settings()
         today = date.today()
         lg = i18n.lang(d["lang"])
+        due = request.form.get("due_date") or (today + timedelta(days=int(s["payment_days"]))).isoformat()
+        datetime.strptime(due, "%Y-%m-%d")  # lève ValueError si la date est invalide
         cur = db().execute("""INSERT INTO documents (kind,client_id,title,doc_date,due_date,event_date,intro,source_id,lang)
-            VALUES ('facture',?,?,?,?,?,?,?,?)""", (d["client_id"], d["title"], today.isoformat(),
-            (today + timedelta(days=int(s["payment_days"]))).isoformat(), d["event_date"],
+            VALUES ('facture',?,?,?,?,?,?,?,?)""", (d["client_id"], d["title"], today.isoformat(), due, d["event_date"],
             s.get(i18n.text_key("intro_facture", lg), ""), did, lg))
         new = cur.lastrowid
         db().execute("""INSERT INTO lines (doc_id,pos,description,qty,unit_price,category)

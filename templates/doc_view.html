@@ -42,8 +42,16 @@
   {% endif %}
   {% if d.kind == 'facture' and d.status == 'payee' %}{{ act('impayee', 'Annuler le paiement', 'light') }}{% endif %}
   {% if d.kind == 'devis' and d.status in ('envoye', 'brouillon', 'accepte') %}
-    {{ act('to_facture', '→ Créer la facture', 'ok') }}
+    <form method="post" action="{{ url_for('doc_action', did=d.id) }}" class="inline actions" style="margin:0"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="to_facture">
+      <div><label>Facture payable jusqu'au</label><input type="date" name="due_date" required min="{{ today }}" value="{{ default_due }}"></div>
+      <button class="ok">→ Créer la facture</button></form>
     {% if d.status == 'envoye' %}{{ act('refuse', 'Refusé', 'light') }}{% endif %}
+  {% endif %}
+  {% if d.kind == 'devis' and d.status != 'brouillon' %}
+    <form method="post" action="{{ url_for('doc_action', did=d.id) }}" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="supprimer">
+      <button class="danger" data-confirm="Supprimer définitivement le devis {{ d.number or '' }} ? Les factures déjà créées à partir de ce devis sont conservées.">Supprimer le devis</button></form>
   {% endif %}
 </div>
 {% if d.kind == 'facture' and d.status == 'brouillon' %}<p class="muted">Le numéro définitif est attribué quand tu valides le brouillon.</p>{% endif %}
