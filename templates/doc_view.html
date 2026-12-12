@@ -34,6 +34,12 @@
       <button class="ok">✔ Marquer payée → compta</button></form>
     {{ act('annuler', 'Annuler la facture', 'danger') }}
   {% endif %}
+  {% if d.kind == 'facture' and d.status == 'annulee' %}
+    {{ act('reactiver', '↺ Réactiver la facture', 'ok') }}
+    <form method="post" action="{{ url_for('doc_action', did=d.id) }}" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="supprimer">
+      <button class="danger" data-confirm="Supprimer définitivement la facture {{ d.number or '' }} ? Si elle a été envoyée au client, mieux vaut la garder (archives 10 ans).">Supprimer la facture</button></form>
+  {% endif %}
   {% if d.kind == 'facture' and d.status == 'payee' %}{{ act('impayee', 'Annuler le paiement', 'light') }}{% endif %}
   {% if d.kind == 'devis' and d.status in ('envoye', 'brouillon', 'accepte') %}
     {{ act('to_facture', '→ Créer la facture', 'ok') }}

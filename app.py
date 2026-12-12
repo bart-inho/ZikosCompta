@@ -435,9 +435,14 @@ def doc_action(did):
         db().execute("UPDATE documents SET status='annulee' WHERE id=?", (did,))
     elif a in ("accepte", "refuse"):
         db().execute("UPDATE documents SET status=? WHERE id=?", (a, did))
-    elif a == "supprimer" and d["status"] == "brouillon":
+    elif a == "reactiver" and d["status"] == "annulee":
+        # Facture annulée par erreur : de nouveau envoyée (ou brouillon si elle n'a jamais été numérotée)
+        db().execute("UPDATE documents SET status=? WHERE id=?", ("envoyee" if d["number"] else "brouillon", did))
+        flash("Facture réactivée.")
+    elif a == "supprimer" and d["status"] in ("brouillon", "annulee"):
         db().execute("DELETE FROM documents WHERE id=?", (did,))
         db().commit()
+        flash(f"Facture {d['number']} supprimée." if d["number"] else "Brouillon supprimé.")
         return redirect(url_for("doc_list", kind=d["kind"]))
     elif a == "to_facture":  # devis -> nouvelle facture brouillon
         s = settings()
