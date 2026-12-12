@@ -14,7 +14,7 @@
   </div>
   <label>Reçu (photo ou PDF) {% if e and e.receipt %}— actuel : <a href="{{ url_for('receipt', p=e.receipt) }}" target="_blank">{{ e.receipt }}</a>{% endif %}</label>
   <input type="file" name="receipt" accept="image/*,application/pdf">
-  <p class="muted">Le fichier est copié dans <code>justificatifs/AAAA/MM/</code>. « Matériel durable » va au bilan (actif) et non dans les charges.
+  <p class="muted">Le fichier est copié dans <code>justificatifs/AAAA/MM/</code>. « Mobilier et matériel durable » va au bilan (actif) et non dans les charges.
     Une commission retenue sur un décompte (SUISA, plateforme) se saisit avec la recette, pas ici.</p>
   <p class="actions">
     <button>Enregistrer</button>
