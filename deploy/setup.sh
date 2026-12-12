@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # À lancer SUR le Pi, en root, depuis le dossier de l'app copié dans /opt/zikos :
-#   sudo bash /opt/zikos/deploy/setup.sh
+#   sudo bash /opt/zikos/deploy/setup.sh ton-domaine.ch
+# Le domaine sert aux liens d'invitation et aux passkeys (sans lui : zikos-compta.ch, l'instance du projet).
 set -euo pipefail
 APP=/opt/zikos; DATA=/var/lib/zikos; SVC=zikosapp
+DOMAIN=${1:-zikos-compta.ch}
 [[ $EUID -eq 0 && -f $APP/app.py ]] || { echo "root + app dans $APP requis"; exit 1; }
 # Utilisateur SSH autorisé = celui qui lance sudo ; il doit déjà avoir une clé, sinon on se verrouille dehors
 ADMIN=${SUDO_USER:?lancer avec sudo depuis ton compte}
@@ -43,7 +45,7 @@ After=network-online.target
 [Service]
 User=$SVC
 WorkingDirectory=$APP
-Environment=ZIKOS_HOME=$DATA ZIKOS_PROD=1 ZIKOS_PROXIES=1
+Environment=ZIKOS_HOME=$DATA ZIKOS_PROD=1 ZIKOS_PROXIES=1 ZIKOS_URL=https://$DOMAIN
 # 1 seul worker : la limitation de débit est en mémoire
 ExecStart=$APP/venv/bin/gunicorn -w 1 --threads 4 -b 127.0.0.1:8000 app:app
 Restart=always
