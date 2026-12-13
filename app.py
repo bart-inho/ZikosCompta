@@ -78,6 +78,8 @@ DEFAULT_SETTINGS = {
     "next_invoice": "1", "next_quote": "1", "next_expense": "1", "next_income": "1",
     # Préfixe des numéros (ex. « 2026- » -> 2026-42) ; « D- » : valeur historique des devis
     "prefix_invoice": "", "prefix_quote": "D-",
+    # Message au destinataire du paiement (QR-facture, « Informations supplémentaires »), avant le n° de facture
+    "qr_message": "",
     # Langue par défaut des nouveaux documents et du bilan ; textes par langue (intro_facture, intro_facture_de…)
     "doc_lang": "fr",
     **{i18n.text_key(k, lg): v for lg, texts in i18n.DEFAULT_TEXTS.items() for k, v in texts.items()},
@@ -505,13 +507,33 @@ def doc_print(did):
     qr = None
     if d["kind"] == "facture" and total > 0:
         qr = Markup(qr_svg(qr_payload(s, c, d, total, L["info_no"])))
+    info = qr_info(s, d, L["info_no"])
     return render_template("doc_print.html", d=d, c=c, lines=lines, total=total, s=s, qr=qr, L=L, lang=lg,
-                           closing=s.get(i18n.text_key("closing", lg), ""))
+                           closing=s.get(i18n.text_key("closing", lg), ""), info=info)
 
 
 # ---------------------------------------------------------------- QR-facture suisse
+# Caractères admis dans une QR-facture (Swiss Payment Standards) : latin de base et étendu A, Ș ș Ț ț, €
+QR_CHARS = "\x20-\x7e\xa0-\u017f\u0218-\u021b\u20ac"
+
+
+def qr_clean(text):
+    """Retire ce que les banques refuseraient (emoji, tirets longs, retours à la ligne…)."""
+    text = re.sub("[\u2013\u2014]", "-", text or "").replace("\u2019", "'")
+    return re.sub(" {2,}", " ", re.sub(f"[^{QR_CHARS}]", "", text))
+
+
+def qr_info(s, d, info_no="N° de facture"):
+    """Message non structuré de la QR-facture (140 caractères max.), identique sur le bulletin imprimé :
+    message des Réglages, puis n° de facture, puis motif (raccourci en premier si c'est trop long)."""
+    # Séparateur « - » : la norme n'accepte que les caractères latins (pas de tiret long « – »)
+    head = " - ".join(p for p in (s.get("qr_message", "").strip(), f"{info_no}: {d['number'] or ''}".strip()) if p)
+    title = qr_clean(d["title"]).strip()
+    return (f"{head} - {title}" if title else head)[:140].strip()
+
+
 def qr_payload(s, c, d, total, info_no="N° de facture"):
-    info = f"{info_no}: {d['number'] or ''} {d['title'] or ''}".strip()[:140]
+    info = qr_info(s, d, info_no)
     c = c or {}
     g_ = lambda k: (c[k] if c and c[k] else "")
     lines = [
@@ -809,6 +831,9 @@ def settings_errors(f):
         if k in f and not re.fullmatch(r"[A-Za-z0-9._/-]{0,12}", f[k].strip()):
             errs.append("Préfixe : 12 caractères max. (lettres, chiffres, - _ . /).")
     # l'IBAN d'exemple reste accepté (compte pas encore configuré : signalé en haut des Réglages)
+    if "qr_message" in f and not re.fullmatch(f"[{QR_CHARS}]{{0,70}}", f["qr_message"].strip()):
+        errs.append("Message au destinataire : 70 caractères max., sur une seule ligne, sans emoji ni symbole spécial "
+                    "(lettres, chiffres et ponctuation courante).")
     if "iban" in f and f["iban"].strip() != DEFAULT_SETTINGS["iban"] and (p := iban_problem(f["iban"])):
         errs.append(p)
     if f.get("bank_mode", "mixte") not in BANK_MODES or f.get("doc_lang", "fr") not in i18n.LANGS:
