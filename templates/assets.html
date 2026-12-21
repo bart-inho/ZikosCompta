@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Matériel durable et amortissement</h1>
+<form method="post" class="card"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p class="muted">Choisis la classe de chaque objet : l'app calcule l'amortissement de chaque année (taux AFC sur la
+    valeur restante) et le reporte au bilan et au compte de résultat. Premier exercice amorti : <b>{{ start }}</b>
+    (<a href="{{ url_for('settings_page') }}">Réglages</a>).</p>
+  <h3>Matériel durable ({{ assets|length }})</h3>
+  {% if assets %}
+  <table>
+  <tr><th>N°</th><th>Achat</th><th>Description</th><th class="n">Prix</th><th>Classe d'amortissement</th>
+    <th class="n">Amort. {{ year }}</th><th class="n">Valeur 31.12.{{ year }}</th></tr>
+  {% for e in assets %}{% set p = plan.get(e.number) %}
+  <tr><td><a href="{{ url_for('expense_edit', eid=e.id) }}">{{ e.number }}</a></td><td>{{ e.exp_date|dch }}</td>
+    <td>{{ e.description }}</td><td class="n">{{ e.amount|chf }}</td>
+    <td><select name="c{{ e.id }}">{% if not e.asset_class %}<option value="">° à classer</option>{% endif %}
+      {% for k, v in ASSET_CLASSES.items() %}<option value="{{ k }}" {{ 'selected' if e.asset_class == k }}>{{ v }} — {{ (ASSET_RATES[k] * 100)|round|int }} %</option>{% endfor %}</select></td>
+    <td class="n">{{ p.amort|chf if p else '' }}</td><td class="n">{{ p.close|chf if p else '' }}</td></tr>
+  {% endfor %}
+  </table>
+  {% else %}<p class="muted">Aucun frais en « Mobilier et matériel durable ».</p>{% endif %}
+
+  <h3>Achats encore comptés en frais (depuis {{ start }})</h3>
+  {% if others %}
+  <p class="muted">Matériel, logiciels et autres frais. Un objet qui sert plusieurs années (en général dès quelques
+    centaines de francs) peut être amorti : choisis sa classe et il passe en matériel durable. Laisse « — » pour le garder en frais.
+    Les années avant {{ start }} ne sont pas proposées : ces achats ont déjà été déduits en frais.</p>
+  <table>
+  <tr><th>N°</th><th>Date</th><th>Description</th><th>Catégorie</th><th class="n">Montant</th><th>Amortir comme</th></tr>
+  {% for e in others %}
+  <tr><td><a href="{{ url_for('expense_edit', eid=e.id) }}">{{ e.number }}</a></td><td>{{ e.exp_date|dch }}</td>
+    <td>{{ e.description }}</td><td>{{ EXPENSE_CATS.get(e.category, e.category) }}</td><td class="n">{{ e.amount|chf }}</td>
+    <td><select name="c{{ e.id }}"><option value="">— reste en frais</option>
+      {% for k, v in ASSET_CLASSES.items() %}<option value="{{ k }}">{{ v }} — {{ (ASSET_RATES[k] * 100)|round|int }} %</option>{% endfor %}</select></td></tr>
+  {% endfor %}
+  </table>
+  {% else %}<p class="muted">Aucun.</p>{% endif %}
+  <p><button>Enregistrer</button></p>
+</form>
+{% endblock %}

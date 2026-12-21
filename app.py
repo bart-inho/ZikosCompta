@@ -620,13 +620,16 @@ def expense_edit(eid=None):
             db().commit()
             flash("Frais supprimé (le justificatif reste dans le dossier).")
             return redirect(url_for("expenses"))
-        if f["category"] not in EXPENSE_CATS:
+        if f["category"] not in EXPENSE_CATS or (f.get("asset_class") or None) not in (None, *ASSET_RATES):
             raise ValueError("catégorie")
-        asset_class = f.get("asset_class") if f["category"] == "investissement" else None
-        if f["category"] == "investissement" and asset_class not in ASSET_RATES:
-            flash("Matériel durable : choisis la classe d'amortissement.")
-            return render_template("expense_form.html", e={**(dict(e) if e else {}), **f.to_dict()}), 400
         datetime.strptime(f["exp_date"], "%Y-%m-%d")
+        # Une classe d'amortissement choisie fait du frais du matériel durable, quelle que soit la catégorie
+        asset_class = f.get("asset_class") or None
+        category = "investissement" if asset_class else f["category"]
+        problem = asset_problem(e, category, asset_class, f["exp_date"])
+        if problem:
+            flash(problem)
+            return render_template("expense_form.html", e={**(dict(e) if e else {}), **f.to_dict()}), 400
         number = e["number"] if e else f"B-{next_number('next_expense'):03d}"
         receipt = e["receipt"] if e else None
         file = request.files.get("receipt")
@@ -636,7 +639,7 @@ def expense_edit(eid=None):
             except ValueError as err:
                 flash(str(err))
                 return render_template("expense_form.html", e=e), 400
-        vals = (number, f["exp_date"], f["description"].strip(), f["category"], float(f["amount"]), receipt,
+        vals = (number, f["exp_date"], f["description"].strip(), category, float(f["amount"]), receipt,
                 f.get("supplier", "").strip()[:80], asset_class)
         if e:
             db().execute("""UPDATE expenses SET number=?,exp_date=?,description=?,category=?,amount=?,receipt=?,supplier=?,
@@ -645,8 +648,60 @@ def expense_edit(eid=None):
             db().execute("""INSERT INTO expenses (number,exp_date,description,category,amount,receipt,supplier,asset_class)
                             VALUES (?,?,?,?,?,?,?,?)""", vals)
         db().commit()
-        flash(f"Frais {number} enregistré.")
+        flash(f"Frais {number} enregistré" + (" comme matériel durable (amorti)." if category != f["category"] else "."))
         return redirect(url_for("expense_edit") if f.get("again") else url_for("expenses"))
+
+
+def asset_problem(e, category, asset_class, exp_date):
+    """Message d'erreur si ce classement est refusé, sinon None. e : le frais avant modification (None si nouveau)."""
+    if category != "investissement":
+        return None
+    if asset_class not in ASSET_RATES:
+        return "Matériel durable : choisis la classe d'amortissement."
+    y = int(exp_date[:4])
+    if e and e["category"] != "investissement" and y < amort_start():
+        # déjà déduit en charge l'année de l'achat (déclaration déposée) : l'amortir le déduirait une 2e fois
+        return (f"« {e['description']} » ({y}) a déjà été compté en frais en {y} : l'amortir maintenant le déduirait "
+                f"deux fois. Laisse-le en frais, ou mets « Premier exercice amorti » à {y} dans Réglages si la "
+                f"déclaration {y} n'est pas encore déposée.")
+    return None
+
+
+@app.route("/frais/amortissement", methods=["GET", "POST"])
+def assets_page():
+    """Classer d'un coup le matériel durable déjà saisi (toutes années) et les achats de matériel encore en frais."""
+    start = amort_start()
+    assets = db().execute("""SELECT * FROM expenses WHERE category='investissement'
+                             ORDER BY asset_class IS NOT NULL, exp_date DESC, id DESC""").fetchall()
+    others = db().execute("""SELECT * FROM expenses WHERE category IN ('materiel', 'logiciel', 'autre')
+                             AND substr(exp_date,1,4)>=? ORDER BY amount DESC, exp_date DESC""", (str(start),)).fetchall()
+    if request.method == "POST":
+        f = request.form
+        done, errs = 0, []
+        for e in list(assets) + list(others):
+            v = f.get(f"c{e['id']}")
+            if v is None or (v or None) == e["asset_class"]:
+                continue
+            if v and v not in ASSET_RATES:
+                abort(400)
+            if not v and e["category"] == "investissement":
+                errs.append(f"{e['number']} : le matériel durable doit garder une classe (ou change sa catégorie dans le frais).")
+                continue
+            problem = asset_problem(e, "investissement", v, e["exp_date"]) if v else None
+            if problem:
+                errs.append(problem)
+                continue
+            db().execute("UPDATE expenses SET category=?, asset_class=? WHERE id=?",
+                         ("investissement" if v else e["category"], v or None, e["id"]))
+            done += 1
+        db().commit()
+        for m in errs:
+            flash(m)
+        flash(f"{done} objet(s) mis à jour.")
+        return redirect(url_for("assets_page"))
+    year = date.today().year
+    plan = {a["number"]: a for a in depreciation_plan(year)}
+    return render_template("assets.html", assets=assets, others=others, start=start, plan=plan, year=year)
     return render_template("expense_form.html", e=e)
 
 
