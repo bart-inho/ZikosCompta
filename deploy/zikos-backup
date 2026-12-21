@@ -18,8 +18,12 @@ tar --exclude='*.db' --exclude='*.db-journal' --exclude='*.tmp' --exclude=secret
     --exclude='security.log*' --exclude=./deleted -cf - . | tar -C "$T/data" -xf -
 OUT=/var/backups/zikos/$(date +%F).tar.age
 tar -C "$T" -cf - . | age -R /etc/zikos-backup.pub > "$OUT.tmp" && mv "$OUT.tmp" "$OUT"
-find /var/backups/zikos -name '*.age' -mtime +30 -delete
-# Copie hors du Pi (remote rclone « kdrive », facultatif)
+# Copie hors du Pi (remote rclone « kdrive », facultatif) : kDrive garde 30 jours, le Pi seulement 3 une fois copié
+KEEP=30
 if command -v rclone >/dev/null && rclone listremotes 2>/dev/null | grep -qx 'kdrive:'; then
-  rclone copy /var/backups/zikos kdrive:Backups/ZikosCompta
+  if rclone copy /var/backups/zikos kdrive:Backups/ZikosCompta; then
+    KEEP=3
+    rclone delete --min-age 30d kdrive:Backups/ZikosCompta || echo "zikos-backup: nettoyage kDrive échoué" >&2
+  fi
 fi
+find /var/backups/zikos -name '*.age' -mtime +$KEEP -delete

@@ -22,7 +22,7 @@ Il te faut : un Raspberry Pi (ou tout Debian), un nom de domaine géré chez Clo
    Aussi : `invite` (lien d'inscription à usage unique), `list`, `reset <nom>`, `delete <nom>`.
 7. **Sauvegarde** : sur ton ordinateur, `age-keygen -pq=false -o ~/zikos.age.key` (la clé privée reste hors du Pi),
    puis copie la ligne `public key` dans `/etc/zikos-backup.pub` sur le Pi. Test : `sudo /etc/cron.daily/zikos-backup`.
-   Copie hors du Pi (facultatif) : un remote rclone nommé `kdrive` (`sudo rclone config`, WebDAV ou autre).
+   Copie hors du Pi (facultatif) : un remote rclone nommé `kdrive` (`sudo rclone config`, WebDAV ou autre). kDrive garde alors 30 jours de sauvegardes, le Pi seulement 3 (30 sans kDrive).
 
 **Mise à jour** :
 
