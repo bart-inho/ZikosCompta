@@ -778,7 +778,12 @@ def report_data(year):
     end = f"{y}-12-31"
     mixed = settings().get("bank_mode", "mixte") != "separe"
     row = db().execute("SELECT opening_bank, closing_bank FROM years WHERE year=?", (year,)).fetchone()
-    opening = (row["opening_bank"] or 0.0) if row and not mixed else 0.0
+    opening = 0.0
+    if not mixed:
+        opening = row["opening_bank"] if row else None
+        if opening is None:  # pas saisi : solde au 31.12 de l'année précédente (réel, sinon calculé)
+            has_prev = db().execute("SELECT 1 FROM years WHERE year<?", (year,)).fetchone()
+            opening = report_data(year - 1)["bank"] if has_prev else 0.0
     closing_real = row["closing_bank"] if row and not mixed else None
     inc = db().execute("""SELECT l.category, SUM(l.qty*l.unit_price) t FROM lines l JOIN documents d ON d.id=l.doc_id
         WHERE d.kind='facture' AND d.status='payee' AND substr(d.paid_date,1,4)=? GROUP BY l.category""", (y,)).fetchall()
@@ -1052,9 +1057,10 @@ def settings_page():
                              (k, v))
         if f.get("year"):
             closing = f.get("closing_bank", "").strip()
+            opening = f.get("opening_bank", "").strip()  # vide : repris du 31.12 de l'année précédente
             db().execute("""INSERT INTO years (year, opening_bank, closing_bank) VALUES (?,?,?) ON CONFLICT(year)
                             DO UPDATE SET opening_bank=excluded.opening_bank, closing_bank=excluded.closing_bank""",
-                         (int(f["year"]), float(f.get("opening_bank") or 0), float(closing) if closing else None))
+                         (int(f["year"]), float(opening) if opening else None, float(closing) if closing else None))
         db().commit()
         flash("Réglages enregistrés.")
         return redirect(url_for("settings_page"))
