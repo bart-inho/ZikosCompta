@@ -10,7 +10,7 @@
   <table>
   <tr><th>N°</th><th>Achat</th><th>Description</th><th class="n">Prix</th><th>Classe d'amortissement</th>
     <th class="n">Amort. {{ year }}</th><th class="n">Valeur 31.12.{{ year }}</th></tr>
-  {% for e in assets %}{% set p = plan.get(e.number) %}
+  {% for e in assets %}{% set p = plan.get(e.id) %}
   <tr><td><a href="{{ url_for('expense_edit', eid=e.id) }}">{{ e.number }}</a></td><td>{{ e.exp_date|dch }}</td>
     <td>{{ e.description }}</td><td class="n">{{ e.amount|chf }}</td>
     <td><select name="c{{ e.id }}">{% if not e.asset_class %}<option value="">° à classer</option>{% endif %}

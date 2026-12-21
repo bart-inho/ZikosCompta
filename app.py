@@ -650,6 +650,7 @@ def expense_edit(eid=None):
         db().commit()
         flash(f"Frais {number} enregistré" + (" comme matériel durable (amorti)." if category != f["category"] else "."))
         return redirect(url_for("expense_edit") if f.get("again") else url_for("expenses"))
+    return render_template("expense_form.html", e=e)
 
 
 def asset_problem(e, category, asset_class, exp_date):
@@ -700,9 +701,8 @@ def assets_page():
         flash(f"{done} objet(s) mis à jour.")
         return redirect(url_for("assets_page"))
     year = date.today().year
-    plan = {a["number"]: a for a in depreciation_plan(year)}
+    plan = {a["id"]: a for a in depreciation_plan(year)}
     return render_template("assets.html", assets=assets, others=others, start=start, plan=plan, year=year)
-    return render_template("expense_form.html", e=e)
 
 
 # ---------------------------------------------------------------- Recettes sur décompte
@@ -868,7 +868,7 @@ def depreciation_plan(year):
     plus ancien) ; reste < 1 CHF amorti entièrement. Sans classe : porté au prix d'achat, non amorti."""
     start = amort_start()
     rows = []
-    for e in db().execute("""SELECT number, exp_date, description, supplier, amount, asset_class FROM expenses
+    for e in db().execute("""SELECT id, number, exp_date, description, supplier, amount, asset_class FROM expenses
                              WHERE category='investissement' AND substr(exp_date,1,4)<=? ORDER BY exp_date, number""",
                           (str(year),)):
         bought = int(e["exp_date"][:4])
@@ -887,7 +887,7 @@ def depreciation_plan(year):
             bv = round(bv - d, 2)
         if open_ == 0 and bought < year:
             continue  # entièrement amorti les années précédentes
-        rows.append(dict(number=e["number"], bought=e["exp_date"], item=e["description"], supplier=e["supplier"],
+        rows.append(dict(id=e["id"], number=e["number"], bought=e["exp_date"], item=e["description"], supplier=e["supplier"],
                          cls=e["asset_class"] if rate else None, rate=rate, cost=e["amount"], open=open_,
                          amort=amort, close=bv, new=bought == year))
     return rows
