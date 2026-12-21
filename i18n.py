@@ -108,6 +108,10 @@ REPORT = {
         "total_b": "Total (dont mobilier et matériel durable {v})", "fee_row": "Commission retenue sur",
         "no_receipt": "° sans justificatif numérisé dans ZikosCompta. Justificatifs conservés 10 ans.",
         "no_costs": "Aucune dépense.",
+        "cr_title": "Compte de résultat {y}", "bilan_title": "Bilan au 31.12.{y}",
+        "see_bilan": "Actifs, passifs et prélèvements et apports privés : voir le bilan au 31.12.{y}.",
+        "see_cr": "Bénéfice ou perte : voir le compte de résultat {y}.",
+        "pdf_cr": "Compte de résultat (PDF)", "pdf_bilan": "Bilan (PDF)",
     },
     "de": {
         "title": "Buchhaltung", "h1": "Selbständige Erwerbstätigkeit – Abschluss", "who": "selbständige/r Musiker/in",
@@ -152,6 +156,10 @@ REPORT = {
         "total_b": "Total (davon Mobiliar und langlebiges Material {v})", "fee_row": "Einbehaltene Kommission auf",
         "no_receipt": "° ohne in ZikosCompta erfassten Beleg. Belege werden 10 Jahre aufbewahrt.",
         "no_costs": "Keine Ausgaben.",
+        "cr_title": "Erfolgsrechnung {y}", "bilan_title": "Bilanz per 31.12.{y}",
+        "see_bilan": "Aktiven, Passiven sowie Privatbezüge und -einlagen: siehe Bilanz per 31.12.{y}.",
+        "see_cr": "Gewinn oder Verlust: siehe Erfolgsrechnung {y}.",
+        "pdf_cr": "Erfolgsrechnung (PDF)", "pdf_bilan": "Bilanz (PDF)",
     },
 }
 

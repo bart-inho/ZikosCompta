@@ -24,6 +24,8 @@ tr.sub td { font-weight:bold; border-top:.3mm solid #000; } tr.big td { font-wei
     {% for y in range(today[:4]|int + 1, 2024, -1) %}<option {{ 'selected' if y == r.year }}>{{ y }}</option>{% endfor %}</select>
     <select name="lang" data-autosubmit>{% for k, v in LANGS.items() %}<option value="{{ k }}" {{ 'selected' if k == lang }}>{{ v }}</option>{% endfor %}</select></form>
   <button data-print>🖨 {{ L.print }}</button>
+  <a href="{{ url_for('report_pdf', kind='resultat', year=r.year, lang=lang) }}">⬇ {{ L.pdf_cr }}</a>
+  <a href="{{ url_for('report_pdf', kind='bilan', year=r.year, lang=lang) }}">⬇ {{ L.pdf_bilan }}</a>
   <a href="{{ url_for('export_year', year=r.year) }}" title="{{ L.zip_title }}">⬇ {{ L.zip }}</a>
   <a href="{{ url_for('index') }}">← {{ L.back }}</a>
 </div>

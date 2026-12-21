@@ -23,6 +23,7 @@ import i18n
 import import_clubdesk as clubdesk
 import passkeys
 import pdfdoc
+import reportpdf
 import security
 
 BASE = os.environ.get("ZIKOS_HOME") or os.path.dirname(os.path.abspath(__file__))
@@ -868,7 +869,10 @@ def export_year():
             if p.startswith(root + os.sep) and os.path.isfile(p) and p not in added:
                 added.add(p)
                 z.write(p, "justificatifs/" + os.path.relpath(p, root).replace(os.sep, "/"))
-        z.writestr(f"bilan-{year}.html", _standalone(render_report(year, settings().get("doc_lang"))))
+        z.writestr(f"rapport-{year}.html", _standalone(render_report(year, settings().get("doc_lang"))))
+        for kind in REPORT_PDFS:
+            lg = settings().get("doc_lang")
+            z.writestr(report_pdf_name(kind, year, lg), report_pdf_bytes(kind, year, lg))
     buf.seek(0)
     return send_file(buf, mimetype="application/zip", as_attachment=True, download_name=f"ZikosCompta-{year}.zip")
 
@@ -889,6 +893,35 @@ def report_cats(lg):
 def report():
     year = int(request.args.get("year", date.today().year))
     return render_report(year, request.args.get("lang") or settings().get("doc_lang"))
+
+
+REPORT_PDFS = ("bilan", "resultat")
+
+
+def report_pdf_name(kind, year, lang="fr"):
+    names = {"fr": ("bilan", "compte-de-resultat"), "de": ("bilanz", "erfolgsrechnung")}[i18n.lang(lang)]
+    return f"{names[0] if kind == 'bilan' else names[1]}-{year}.pdf"
+
+
+def report_pdf_bytes(kind, year, lang):
+    """Bilan ou compte de résultat en fichier PDF séparé (art. 125 al. 2 LIFD : les deux relevés sont demandés)."""
+    lg = i18n.lang(lang)
+    r, s, L, printed = report_data(year), settings(), i18n.REPORT[lg], date.today().isoformat()
+    if kind == "bilan":
+        return reportpdf.balance_sheet(r, s, L, i18n.ASSET_SHORT[lg], printed)
+    return reportpdf.income_statement(r, s, L, i18n.LINE_CATS[lg], report_cats(lg), printed)
+
+
+@app.route("/rapport/<kind>.pdf")
+def report_pdf(kind):
+    if kind not in REPORT_PDFS:
+        abort(404)
+    year = request.args.get("year", type=int) or date.today().year
+    if not 2000 <= year <= 2100:
+        abort(404)
+    lg = request.args.get("lang") or settings().get("doc_lang")
+    return send_file(io.BytesIO(report_pdf_bytes(kind, year, lg)), mimetype="application/pdf", as_attachment=True,
+                     download_name=report_pdf_name(kind, year, lg))
 
 
 # ---------------------------------------------------------------- Réglages
