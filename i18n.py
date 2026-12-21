@@ -21,6 +21,23 @@ EXPENSE_CATS = {
            "commission": "Einbehaltene Kommissionen (Plattformen, Verwertungsgesellschaften)", "autre": "Übrige Aufwände"},
 }
 
+# Classes d'amortissement du matériel durable (taux : app.ASSET_RATES)
+ASSET_CLASSES = {
+    "fr": {"live": "Matériel live et instruments (in-ears, systèmes sans fil, ampli…)",
+           "informatique": "Informatique et audio numérique (ordinateur, téléphone, carte son, logiciels)",
+           "mobilier": "Mobilier et aménagement (armoires, bureau, rangements, traitement acoustique)",
+           "outils": "Accessoires et petit équipement (flight cases, pieds, câbles, outillage)"},
+    "de": {"live": "Live-Equipment und Instrumente (In-Ears, Funksysteme, Verstärker…)",
+           "informatique": "Informatik und digitales Audio (Computer, Telefon, Audio-Interface, Software)",
+           "mobilier": "Mobiliar und Einrichtung (Schränke, Pult, Aufbewahrung, Raumakustik)",
+           "outils": "Zubehör und Kleingeräte (Flightcases, Ständer, Kabel, Werkzeug)"},
+}
+
+ASSET_SHORT = {
+    "fr": {"live": "Live / instruments", "informatique": "Informatique", "mobilier": "Mobilier", "outils": "Accessoires"},
+    "de": {"live": "Live / Instrumente", "informatique": "Informatik", "mobilier": "Mobiliar", "outils": "Zubehör"},
+}
+
 # Facture / devis (doc_print.html)
 DOC = {
     "fr": {
@@ -58,14 +75,20 @@ REPORT = {
         "s1": "1. Recettes et dépenses", "income": "Recettes encaissées", "total_income": "Total recettes",
         "costs": "Dépenses", "total_costs": "Total dépenses", "profit": "Bénéfice", "loss": "Perte",
         "of_year": "de l'exercice",
-        "detail": "Détail ligne par ligne en annexe. Mobilier et matériel durable achetés en {y} ({v} CHF) : portés à l'actif, pas dans les dépenses.",
+        "detail": "Détail ligne par ligne en annexe. Mobilier et matériel durable achetés en {y} ({v} CHF) : portés à l'actif, pas dans les dépenses ; seul l'amortissement de l'année est une charge (plan d'amortissement dans le bilan).",
         "s2": "2. État des actifs et des passifs au", "assets": "Actifs", "bank": "Banque (compte de l'activité)",
         "equipment": "Mobilier et matériel durable", "total_assets": "Total actifs", "liabilities": "Passifs",
         "debts": "Dettes de l'activité", "capital_end": "Capital propre au 31.12.", "total_liab": "Total passifs",
         "no_bank": "L'activité n'a pas de compte bancaire propre : les encaissements et les paiements passent par le compte privé, déclaré avec la fortune privée.",
         "bank_est": "* Solde au 31.12 non saisi dans Réglages : solde calculé, sans prélèvements privés.",
         "no_debts": "Les dépenses sont enregistrées à leur paiement : aucune facture fournisseur ouverte au 31.12.",
-        "no_amort": "Matériel porté à l'actif au prix d'achat, sans amortissement.",
+        "no_amort": "Matériel durable : valeur comptable après amortissement (voir le plan d'amortissement).",
+        "amort": "Amortissements", "s_amort": "Plan d'amortissement",
+        "amort_note": "Amortissement dégressif sur la valeur comptable aux taux de l'AFC (notice A 1995), taux annuel complet l'année d'achat. Le solde est amorti entièrement quand il passe sous 1 CHF.",
+        "amort_start_note": "Matériel acheté avant {y} : amorti dès {y}, à partir du prix d'achat (pas de rattrapage des années précédentes).",
+        "amort_none": "° sans classe d'amortissement : porté au prix d'achat, non amorti. À compléter dans le frais.",
+        "a_bought": "Achat", "a_item": "Objet", "a_class": "Classe", "a_rate": "Taux", "a_cost": "Prix d'achat",
+        "a_open": "Valeur 01.01", "a_amort": "Amort.", "a_close": "Valeur 31.12", "no_assets": "Aucun matériel durable.",
         "s3": "3. Prélèvements et apports privés", "capital_start": "Capital propre au",
         "contrib": "Apports privés", "contrib_mixed": "(dépenses et matériel payés avec l'argent privé)",
         "withdr": "Prélèvements privés", "withdr_mixed": "(recettes encaissées sur le compte privé)",
@@ -96,14 +119,20 @@ REPORT = {
         "s1": "1. Einnahmen und Ausgaben", "income": "Vereinnahmte Erträge", "total_income": "Total Einnahmen",
         "costs": "Ausgaben", "total_costs": "Total Ausgaben", "profit": "Gewinn", "loss": "Verlust",
         "of_year": "des Geschäftsjahres",
-        "detail": "Einzelaufstellung im Anhang. Mobiliar und langlebiges Material gekauft {y} ({v} CHF): aktiviert, nicht in den Ausgaben.",
+        "detail": "Einzelaufstellung im Anhang. Mobiliar und langlebiges Material gekauft {y} ({v} CHF): aktiviert, nicht in den Ausgaben; nur die Abschreibung des Jahres ist Aufwand (Abschreibungsplan in der Bilanz).",
         "s2": "2. Aufstellung über Aktiven und Passiven per", "assets": "Aktiven", "bank": "Bank (Geschäftskonto)",
         "equipment": "Mobiliar und langlebiges Material", "total_assets": "Total Aktiven", "liabilities": "Passiven",
         "debts": "Geschäftsschulden", "capital_end": "Eigenkapital per 31.12.", "total_liab": "Total Passiven",
         "no_bank": "Die Tätigkeit hat kein eigenes Bankkonto: Einnahmen und Zahlungen laufen über das Privatkonto, das mit dem Privatvermögen deklariert wird.",
         "bank_est": "* Saldo per 31.12. nicht in den Einstellungen erfasst: berechneter Saldo, ohne Privatbezüge.",
         "no_debts": "Ausgaben werden bei Zahlung erfasst: keine offenen Lieferantenrechnungen per 31.12.",
-        "no_amort": "Material zum Anschaffungswert aktiviert, ohne Abschreibung.",
+        "no_amort": "Langlebiges Material: Buchwert nach Abschreibung (siehe Abschreibungsplan).",
+        "amort": "Abschreibungen", "s_amort": "Abschreibungsplan",
+        "amort_note": "Degressive Abschreibung auf dem Buchwert zu den Sätzen der ESTV (Merkblatt A 1995), voller Jahressatz im Anschaffungsjahr. Ein Restwert unter 1 CHF wird ganz abgeschrieben.",
+        "amort_start_note": "Vor {y} gekauftes Material: ab {y} vom Anschaffungswert abgeschrieben (keine Nachholung früherer Jahre).",
+        "amort_none": "° ohne Abschreibungsklasse: zum Anschaffungswert, nicht abgeschrieben. In der Ausgabe ergänzen.",
+        "a_bought": "Kauf", "a_item": "Gegenstand", "a_class": "Klasse", "a_rate": "Satz", "a_cost": "Anschaffung",
+        "a_open": "Wert 01.01.", "a_amort": "Abschr.", "a_close": "Wert 31.12.", "no_assets": "Kein langlebiges Material.",
         "s3": "3. Privatbezüge und Privateinlagen", "capital_start": "Eigenkapital per",
         "contrib": "Privateinlagen", "contrib_mixed": "(Ausgaben und Material mit privatem Geld bezahlt)",
         "withdr": "Privatbezüge", "withdr_mixed": "(Einnahmen auf dem Privatkonto eingegangen)",

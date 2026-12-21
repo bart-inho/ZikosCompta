@@ -52,6 +52,10 @@
   <p class="muted">Un seul compte : chaque recette encaissée compte comme prélèvement privé et chaque frais payé comme
     apport privé ; rien d'autre à saisir. Compte séparé : saisis chaque année le solde au 01.01 et le solde réel au 31.12
     (relevé bancaire) ; la différence donne tes prélèvements privés.</p>
+  <label>Premier exercice amorti</label>
+  <input name="amort_start" type="number" min="2000" max="2099" value="{{ s.amort_start }}" style="max-width:8em">
+  <p class="muted">Le matériel durable acheté avant cette année est amorti à partir d'elle, sur son prix d'achat.
+    Mets la première année dont la déclaration n'est pas encore déposée : les années déjà taxées ne changent pas.</p>
   {% if s.bank_mode == 'separe' %}
   <p class="muted">{% for y in years %}{{ y.year }} : {{ y.opening_bank|chf }} → {{ y.closing_bank|chf if y.closing_bank is not none else '—' }} CHF · {% endfor %}</p>
   <div class="row">

@@ -14,6 +14,8 @@ from datetime import datetime, timedelta
 
 EXP_MAP = {"6210": "carburant", "4450": "transport", "4452": "repas", "6000": "local",
            "1520": "investissement", "1510": "investissement", "6700": "logiciel"}
+# Classe d'amortissement des immobilisations importées (plan comptable PME)
+ASSET_MAP = {"1520": "informatique", "1510": "mobilier"}
 COLUMNS = ("Date", "Justificatif", "Type", "Texte", "Débit (Numéro)", "Crédit (Numéro)", "Montant (CHF)")
 INTRO_FACTURE = "Pour le paiement de la facture dans le délai fixé, nous vous remercions d'avance."
 
@@ -64,7 +66,8 @@ def import_csv(con, text):
             if j.startswith("Z-"):
                 payments[j[2:]] = iso(r["Date"])
             elif j.startswith("B-"):
-                expenses.append((j, iso(r["Date"]), text_.strip(), EXP_MAP.get(r["Débit (Numéro)"], "autre"), val))
+                debit = r["Débit (Numéro)"]
+                expenses.append((j, iso(r["Date"]), text_.strip(), EXP_MAP.get(debit, "autre"), val, ASSET_MAP.get(debit)))
             elif j.startswith("R-"):
                 inv = invoices.setdefault(j[2:], {"lines": [], "cancelled": False, "date": None, "first": iso(r["Date"]),
                                                   "title": None, "client": None})
@@ -97,7 +100,7 @@ def import_csv(con, text):
                 con.execute("INSERT INTO lines (doc_id,pos,description,qty,unit_price,category) VALUES (?,?,?,1,?,?)",
                             (did, pos, desc, val, cat))
         for e in expenses:
-            con.execute("INSERT INTO expenses (number,exp_date,description,category,amount) VALUES (?,?,?,?,?)", e)
+            con.execute("INSERT INTO expenses (number,exp_date,description,category,amount,asset_class) VALUES (?,?,?,?,?,?)", e)
 
         nums = [int(n) for n in invoices if n.isdigit()]
         if nums:

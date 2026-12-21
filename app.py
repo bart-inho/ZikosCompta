@@ -67,8 +67,17 @@ CREATE TABLE IF NOT EXISTS expenses (
 CREATE TABLE IF NOT EXISTS years (year INTEGER PRIMARY KEY, opening_bank REAL DEFAULT 0, closing_bank REAL);
 """
 # Colonnes ajoutées après coup : ajoutées aux bases existantes au premier accès
-ADDED_COLUMNS = {"expenses": {"supplier": "TEXT"}, "years": {"closing_bank": "REAL"},
+ADDED_COLUMNS = {"expenses": {"supplier": "TEXT", "asset_class": "TEXT"}, "years": {"closing_bank": "REAL"},
                  "documents": {"lang": "TEXT DEFAULT 'fr'"}}
+# Amortissement dégressif sur la valeur comptable : taux annuels de l'AFC (notice A 1995, entreprises commerciales).
+# Méthode linéaire (sur le prix d'achat) : la moitié de ces taux. Libellés : i18n.ASSET_CLASSES.
+ASSET_RATES = {
+    "live": 0.30,          # machines et appareils servant à la production
+    "informatique": 0.40,  # installations informatiques (matériel et logiciels), machines de bureau
+    "mobilier": 0.25,      # mobilier commercial, installations d'atelier et d'entrepôt
+    "outils": 0.45,        # outils, ustensiles, appareils, emballages (flight cases)
+}
+ASSET_CLASSES = i18n.ASSET_CLASSES["fr"]
 BANK_MODES = {"mixte": "Un seul compte (privé et activité mélangés)",
               "separe": "Compte bancaire séparé pour l'activité"}
 
@@ -87,6 +96,9 @@ DEFAULT_SETTINGS = {
     **{i18n.text_key(k, lg): v for lg, texts in i18n.DEFAULT_TEXTS.items() for k, v in texts.items()},
     # mixte : l'activité n'a pas de compte à elle (recettes = prélèvements, frais = apports)
     "bank_mode": "mixte",
+    # Premier exercice amorti : le matériel acheté avant est amorti dès cette année, sur son prix d'achat
+    # (les comptes déjà déposés sans amortissement ne sont pas réécrits ; pas de rattrapage, notice A ch. 3)
+    "amort_start": "2026",
 }
 
 
@@ -292,7 +304,7 @@ def ts(v):
 
 @app.context_processor
 def inject():
-    return {"LINE_CATS": LINE_CATS, "EXPENSE_CATS": EXPENSE_CATS, "BANK_MODES": BANK_MODES, "LANGS": i18n.LANGS,
+    return {"LINE_CATS": LINE_CATS, "EXPENSE_CATS": EXPENSE_CATS, "ASSET_CLASSES": ASSET_CLASSES, "ASSET_RATES": ASSET_RATES, "BANK_MODES": BANK_MODES, "LANGS": i18n.LANGS,
             "today": date.today().isoformat()}
 
 
@@ -609,6 +621,10 @@ def expense_edit(eid=None):
             return redirect(url_for("expenses"))
         if f["category"] not in EXPENSE_CATS:
             raise ValueError("catégorie")
+        asset_class = f.get("asset_class") if f["category"] == "investissement" else None
+        if f["category"] == "investissement" and asset_class not in ASSET_RATES:
+            flash("Matériel durable : choisis la classe d'amortissement.")
+            return render_template("expense_form.html", e={**(dict(e) if e else {}), **f.to_dict()}), 400
         datetime.strptime(f["exp_date"], "%Y-%m-%d")
         number = e["number"] if e else f"B-{next_number('next_expense'):03d}"
         receipt = e["receipt"] if e else None
@@ -620,13 +636,13 @@ def expense_edit(eid=None):
                 flash(str(err))
                 return render_template("expense_form.html", e=e), 400
         vals = (number, f["exp_date"], f["description"].strip(), f["category"], float(f["amount"]), receipt,
-                f.get("supplier", "").strip()[:80])
+                f.get("supplier", "").strip()[:80], asset_class)
         if e:
-            db().execute("UPDATE expenses SET number=?,exp_date=?,description=?,category=?,amount=?,receipt=?,supplier=? WHERE id=?",
-                         vals + (eid,))
+            db().execute("""UPDATE expenses SET number=?,exp_date=?,description=?,category=?,amount=?,receipt=?,supplier=?,
+                            asset_class=? WHERE id=?""", vals + (eid,))
         else:
-            db().execute("INSERT INTO expenses (number,exp_date,description,category,amount,receipt,supplier) VALUES (?,?,?,?,?,?,?)",
-                         vals)
+            db().execute("""INSERT INTO expenses (number,exp_date,description,category,amount,receipt,supplier,asset_class)
+                            VALUES (?,?,?,?,?,?,?,?)""", vals)
         db().commit()
         flash(f"Frais {number} enregistré.")
         return redirect(url_for("expense_edit") if f.get("again") else url_for("expenses"))
@@ -722,11 +738,16 @@ def report_data(year):
         costs[r["category"]] = r["t"]
     costs["commission"] += fees
     invest = costs.pop("investissement")
-    invest_before = db().execute("SELECT COALESCE(SUM(amount),0) t FROM expenses WHERE category='investissement' AND substr(exp_date,1,4)<?", (y,)).fetchone()["t"]
+    assets = depreciation_plan(year)
+    amort = sum(a["amort"] for a in assets)
     total_income = sum(income.values())
-    total_costs = sum(costs.values())
+    cash_costs = sum(costs.values())   # dépenses payées (sans l'amortissement, qui ne sort pas d'argent)
+    if amort:
+        costs["amortissement"] = amort
+    total_costs = cash_costs + amort
     result = total_income - total_costs
-    equipment = invest_before + invest  # porté à l'actif, non amorti
+    equipment_start = sum(a["open"] for a in assets)
+    equipment = sum(a["close"] for a in assets)  # valeur comptable au 31.12
 
     # Débiteurs au 31.12 : factures émises jusqu'au 31.12 et pas encore payées à cette date
     debtor_rows = [dict(d, total=doc_total(d["id"])) for d in db().execute(
@@ -739,16 +760,16 @@ def report_data(year):
     if mixed:
         bank_start = bank = 0.0
         withdrawals = total_income - fees              # recettes versées sur le compte privé (net des commissions)
-        contributions = total_costs - fees + invest    # frais et matériel payés avec l'argent privé
+        contributions = cash_costs - fees + invest     # frais et matériel payés avec l'argent privé
         bank_estimated = False
     else:
         bank_start = opening
-        computed = opening + total_income - total_costs - invest
+        computed = opening + total_income - cash_costs - invest
         bank_estimated = closing_real is None
         bank = computed if bank_estimated else closing_real
         net = computed - bank                   # > 0 : argent sorti vers le privé
         withdrawals, contributions = max(net, 0.0), max(-net, 0.0)
-    capital_start = bank_start + invest_before
+    capital_start = bank_start + equipment_start
     capital_end = capital_start + result + contributions - withdrawals
 
     # Relevés détaillés (date, contrepartie, nature, montant)
@@ -773,7 +794,47 @@ def report_data(year):
                 equipment=equipment, total_assets=bank + equipment,
                 capital_start=capital_start, capital_end=capital_end,
                 withdrawals=withdrawals, contributions=contributions,
-                debtors=debtors, debtor_rows=debtor_rows, receipts=receipts, spendings=spendings)
+                debtors=debtors, debtor_rows=debtor_rows, receipts=receipts, spendings=spendings,
+                cash_costs=cash_costs, amort=amort, assets=assets, amort_start=amort_start(),
+                pre_start=any(int(a["bought"][:4]) < amort_start() and a["cls"] for a in assets))
+
+
+def amort_start():
+    try:
+        return int(settings().get("amort_start") or DEFAULT_SETTINGS["amort_start"])
+    except ValueError:
+        return int(DEFAULT_SETTINGS["amort_start"])
+
+
+def depreciation_plan(year):
+    """Plan d'amortissement de l'exercice : une ligne par objet encore au bilan (ou acheté dans l'année).
+    Dégressif sur la valeur comptable, taux annuel complet dès l'année d'achat (ou dès amort_start pour le matériel
+    plus ancien) ; reste < 1 CHF amorti entièrement. Sans classe : porté au prix d'achat, non amorti."""
+    start = amort_start()
+    rows = []
+    for e in db().execute("""SELECT number, exp_date, description, supplier, amount, asset_class FROM expenses
+                             WHERE category='investissement' AND substr(exp_date,1,4)<=? ORDER BY exp_date, number""",
+                          (str(year),)):
+        bought = int(e["exp_date"][:4])
+        rate = ASSET_RATES.get(e["asset_class"])
+        bv, open_, amort = e["amount"], None, 0.0
+        for yy in range(bought, year + 1):
+            if yy == year:
+                open_ = bv if bought < year else 0.0
+            d = 0.0
+            if rate and yy >= start and bv > 0:
+                d = round(bv * rate, 2)
+                if bv - d < 1:
+                    d = bv
+            if yy == year:
+                amort = d
+            bv = round(bv - d, 2)
+        if open_ == 0 and bought < year:
+            continue  # entièrement amorti les années précédentes
+        rows.append(dict(number=e["number"], bought=e["exp_date"], item=e["description"], supplier=e["supplier"],
+                         cls=e["asset_class"] if rate else None, rate=rate, cost=e["amount"], open=open_,
+                         amort=amort, close=bv, new=bought == year))
+    return rows
 
 
 def _standalone(html):
@@ -815,7 +876,13 @@ def export_year():
 def render_report(year, lang):
     lg = i18n.lang(lang)
     return render_template("report.html", r=report_data(year), s=settings(), printed=date.today().isoformat(),
-                           L=i18n.REPORT[lg], LC=i18n.LINE_CATS[lg], EC=i18n.EXPENSE_CATS[lg], lang=lg)
+                           L=i18n.REPORT[lg], LC=i18n.LINE_CATS[lg], EC=report_cats(lg), AC=i18n.ASSET_SHORT[lg],
+                           lang=lg)
+
+
+def report_cats(lg):
+    """Catégories de dépenses du rapport : celles du formulaire + « Amortissements » (calculé, jamais saisi)."""
+    return {**i18n.EXPENSE_CATS[lg], "amortissement": i18n.REPORT[lg]["amort"]}
 
 
 @app.route("/rapport")
@@ -857,6 +924,8 @@ def settings_errors(f):
                     "(lettres, chiffres et ponctuation courante).")
     if "iban" in f and f["iban"].strip() != DEFAULT_SETTINGS["iban"] and (p := iban_problem(f["iban"])):
         errs.append(p)
+    if "amort_start" in f and not re.fullmatch(r"20\d\d", f["amort_start"].strip()):
+        errs.append("Premier exercice amorti : une année (ex. 2026).")
     if f.get("bank_mode", "mixte") not in BANK_MODES or f.get("doc_lang", "fr") not in i18n.LANGS:
         errs.append("Choix invalide.")
     if f.get("year"):

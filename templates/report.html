@@ -77,6 +77,22 @@ tr.sub td { font-weight:bold; border-top:.3mm solid #000; } tr.big td { font-wei
 </table>
 {% if not r.mixed %}<p class="muted">{{ L.net_formula.format(a=r.bank_start|chf, b=r.bank|chf) }}</p>{% endif %}
 
+<h2>{{ L.s_amort }} {{ r.year }}</h2>
+{% if r.assets %}
+<table class="list">
+  <tr><th>{{ L.a_bought }}</th><th>{{ L.a_item }}</th><th>{{ L.a_class }}</th><th class="n">{{ L.a_rate }}</th><th class="n">{{ L.a_cost }}</th>
+    <th class="n">{{ L.a_open }}</th><th class="n">{{ L.a_amort }}</th><th class="n">{{ L.a_close }}</th></tr>
+  {% for a in r.assets %}<tr><td>{{ a.bought|dch }}</td><td>{{ a.number }} {{ a.item }}</td><td>{{ AC.get(a.cls) or '°' }}</td>
+    <td class="n">{{ '%d %%'|format(a.rate * 100) if a.rate else '–' }}</td><td class="n">{{ a.cost|chf }}</td>
+    <td class="n">{{ a.open|chf }}</td><td class="n">{{ a.amort|chf }}</td><td class="n">{{ a.close|chf }}</td></tr>{% endfor %}
+  <tr class="sub"><td colspan="5">{{ L.total }}</td><td class="n">{{ r.assets|sum(attribute='open')|chf }}</td>
+    <td class="n">{{ r.amort|chf }}</td><td class="n">{{ r.equipment|chf }}</td></tr>
+</table>
+<p class="muted">{{ L.amort_note }}
+  {% if r.pre_start %}<br>{{ L.amort_start_note.format(y=r.amort_start) }}{% endif %}
+  {% if r.assets|rejectattr('cls')|list %}<br>{{ L.amort_none }}{% endif %}</p>
+{% else %}<p>{{ L.no_assets }}</p>{% endif %}
+
 <h2>{{ L.s4 }} 31.12.{{ r.year }}</h2>
 {% if r.debtor_rows %}
 <table class="list">
@@ -108,7 +124,7 @@ tr.sub td { font-weight:bold; border-top:.3mm solid #000; } tr.big td { font-wei
   <tr><th>{{ L.date }}</th><th>{{ L.no }}</th><th>{{ L.supplier }}</th><th>{{ L.nature }}</th><th>{{ L.category }}</th><th class="n">CHF</th></tr>
   {% for e in r.spendings %}<tr><td>{{ e.exp_date|dch }}</td><td>{{ e.number }}{% if not e.receipt %} °{% endif %}</td><td>{{ e.supplier or '' }}</td>
     <td>{% if e.fee_of %}{{ L.fee_row }} {{ e.number }} – {% endif %}{{ e.description }}</td><td>{{ EC.get(e.category, e.category) }}</td><td class="n">{{ e.amount|chf }}</td></tr>{% endfor %}
-  <tr class="sub"><td colspan="5">{{ L.total_b.format(v=r.invest|chf) }}</td><td class="n">{{ (r.total_costs + r.invest)|chf }}</td></tr>
+  <tr class="sub"><td colspan="5">{{ L.total_b.format(v=r.invest|chf) }}</td><td class="n">{{ (r.cash_costs + r.invest)|chf }}</td></tr>
 </table>
 <p class="muted">{{ L.no_receipt }}</p>
 {% else %}<p>{{ L.no_costs }}</p>{% endif %}
