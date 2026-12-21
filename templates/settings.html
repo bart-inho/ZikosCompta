@@ -15,9 +15,9 @@
   <label>IBAN</label><input name="iban" value="{{ s.iban }}" placeholder="CH93 0076 2011 6238 5295 7">
   <p class="muted">IBAN normal du compte (pas un QR-IBAN). Il est vérifié à l'enregistrement.</p>
   <label>Message au destinataire (référence)</label>
-  <input name="qr_message" maxlength="70" value="{{ s.qr_message }}" placeholder="ex. Cachet Trio Jazz">
-  <p class="muted">Ajouté dans la QR-facture avant le n° de facture : ton client le retrouve dans son e-banking
-    et toi sur ton relevé bancaire (70 caractères max.).</p>
+  <input name="qr_message" maxlength="140" value="{{ s.qr_message }}" placeholder="ex. référence Revolut">
+  <p class="muted">Si rempli, c'est le seul message de la QR-facture, repris tel quel (utile pour un compte
+    Revolut, qui exige une référence exacte). Vide : n° de facture et motif (140 caractères max.).</p>
   <h3>Factures et devis</h3>
   <div class="row">
     <div><label>Préfixe des factures</label><input name="prefix_invoice" maxlength="12" value="{{ s.prefix_invoice }}" placeholder="ex. 2026-"></div>

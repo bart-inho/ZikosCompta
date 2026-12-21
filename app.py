@@ -524,10 +524,14 @@ def qr_clean(text):
 
 
 def qr_info(s, d, info_no="N° de facture"):
-    """Message non structuré de la QR-facture (140 caractères max.), identique sur le bulletin imprimé :
-    message des Réglages, puis n° de facture, puis motif (raccourci en premier si c'est trop long)."""
+    """Message non structuré de la QR-facture (140 caractères max.), identique sur le bulletin imprimé.
+    Si un message est défini dans les Réglages, il est repris tel quel et seul (certaines banques,
+    comme Revolut, exigent une référence exacte). Sinon : n° de facture puis motif."""
+    message = s.get("qr_message", "").strip()
+    if message:
+        return message[:140]
     # Séparateur « - » : la norme n'accepte que les caractères latins (pas de tiret long « – »)
-    head = " - ".join(p for p in (s.get("qr_message", "").strip(), f"{info_no}: {d['number'] or ''}".strip()) if p)
+    head = f"{info_no}: {d['number'] or ''}".strip()
     title = qr_clean(d["title"]).strip()
     return (f"{head} - {title}" if title else head)[:140].strip()
 
@@ -831,8 +835,8 @@ def settings_errors(f):
         if k in f and not re.fullmatch(r"[A-Za-z0-9._/-]{0,12}", f[k].strip()):
             errs.append("Préfixe : 12 caractères max. (lettres, chiffres, - _ . /).")
     # l'IBAN d'exemple reste accepté (compte pas encore configuré : signalé en haut des Réglages)
-    if "qr_message" in f and not re.fullmatch(f"[{QR_CHARS}]{{0,70}}", f["qr_message"].strip()):
-        errs.append("Message au destinataire : 70 caractères max., sur une seule ligne, sans emoji ni symbole spécial "
+    if "qr_message" in f and not re.fullmatch(f"[{QR_CHARS}]{{0,140}}", f["qr_message"].strip()):
+        errs.append("Message au destinataire : 140 caractères max., sur une seule ligne, sans emoji ni symbole spécial "
                     "(lettres, chiffres et ponctuation courante).")
     if "iban" in f and f["iban"].strip() != DEFAULT_SETTINGS["iban"] and (p := iban_problem(f["iban"])):
         errs.append(p)
