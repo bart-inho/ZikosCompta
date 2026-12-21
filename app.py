@@ -668,7 +668,7 @@ def asset_problem(e, category, asset_class, exp_date):
     return None
 
 
-@app.route("/frais/amortissement", methods=["GET", "POST"])
+@app.route("/materiel", methods=["GET", "POST"])
 def assets_page():
     """Classer d'un coup le matériel durable déjà saisi (toutes années) et les achats de matériel encore en frais."""
     start = amort_start()

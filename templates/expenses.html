@@ -4,8 +4,7 @@
   <form class="yearsel"><select name="year" data-autosubmit>
     {% for y in range(today[:4]|int + 1, 2024, -1) %}<option {{ 'selected' if y|string == year }}>{{ y }}</option>{% endfor %}
   </select></form>
-  <a class="btn small" href="{{ url_for('expense_edit') }}">+ Nouveau frais</a>
-  <a class="btn small light" href="{{ url_for('assets_page') }}">Matériel et amortissement</a></h1>
+  <a class="btn small" href="{{ url_for('expense_edit') }}">+ Nouveau frais</a></h1>
 <table>
 <tr><th>N°</th><th>Date</th><th>Description</th><th>Catégorie</th><th>Reçu</th><th class="n">Montant</th></tr>
 {% for e in rows %}
