@@ -2,6 +2,7 @@
 Lancer : python zikos.py  (ouvre le navigateur ; voir README.md)
 """
 import hmac
+import io
 import os
 import re
 import sqlite3
@@ -21,6 +22,7 @@ from markupsafe import Markup
 import i18n
 import import_clubdesk as clubdesk
 import passkeys
+import pdfdoc
 import security
 
 BASE = os.environ.get("ZIKOS_HOME") or os.path.dirname(os.path.abspath(__file__))
@@ -510,6 +512,21 @@ def doc_print(did):
     info = qr_info(s, d, L["info_no"])
     return render_template("doc_print.html", d=d, c=c, lines=lines, total=total, s=s, qr=qr, L=L, lang=lg,
                            closing=s.get(i18n.text_key("closing", lg), ""), info=info)
+
+
+@app.route("/doc/<int:did>/pdf")
+def doc_pdf(did):
+    """Vrai fichier PDF à télécharger (sur smartphone, « Imprimer > PDF » ne marche pas toujours)."""
+    d, c, lines = load_doc(did)
+    s = settings()
+    lg = i18n.lang(d["lang"])
+    L = i18n.DOC[lg]
+    total = doc_total(did)
+    payload = qr_payload(s, c, d, total, L["info_no"]) if d["kind"] == "facture" and total > 0 else None
+    data = pdfdoc.render(d, c, lines, total, s, L, s.get(i18n.text_key("closing", lg), ""),
+                         qr_info(s, d, L["info_no"]), payload)
+    name = secure_filename(f"{L[d['kind']]}-{d['number'] or L['draft'].lower()}.pdf") or "document.pdf"
+    return send_file(io.BytesIO(data), mimetype="application/pdf", as_attachment=True, download_name=name)
 
 
 # ---------------------------------------------------------------- QR-facture suisse

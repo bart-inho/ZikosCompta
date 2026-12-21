@@ -30,10 +30,11 @@ table.pos tr.total td { font-weight:bold; border-top:.3mm solid #000; border-bot
 .rec .amt { position:absolute; top:68mm; } .rec .depot { position:absolute; top:82mm; right:5mm; font-size:6pt; font-weight:bold; }
 .pay .left { width:51mm; } .pay svg { width:46mm; height:46mm; display:block; } .pay .amt { margin-top:5mm; }
 .noprint { position:fixed; top:10px; right:10px; }
-.noprint button { font-size:14px; padding:8px 14px; cursor:pointer; }
+.noprint button, .noprint .dl { font-size:14px; padding:8px 14px; cursor:pointer; }
+.noprint .dl { background:#fff; color:#000; border:1px solid #767676; border-radius:3px; text-decoration:none; display:inline-block; }
 </style><script src="{{ url_for('static', filename='app.js') }}" defer></script></head>
 <body>
-<div class="noprint"><button data-print>🖨 {{ L.print }}</button></div>
+<div class="noprint"><a class="dl" href="{{ url_for('doc_pdf', did=d.id) }}" download>⬇ PDF</a> <button data-print>🖨 {{ L.print }}</button></div>
 <div class="page">
   <div class="sender">{{ s.name }}, {{ s.street }} {{ s.house_no }}, {{ s.zip }} {{ s.city }}</div>
   {% if c %}<div class="addr">{{ c.name }}<br>{% if c.contact %}{{ c.contact }}<br>{% endif %}{{ c.street }} {{ c.house_no }}<br>{{ c.zip }} {{ c.city }}</div>{% endif %}

@@ -17,7 +17,8 @@
 </div>
 
 <div class="actions">
-  <a class="btn light" target="_blank" href="{{ url_for('doc_print', did=d.id) }}">🖨 Aperçu / PDF</a>
+  <a class="btn" href="{{ url_for('doc_pdf', did=d.id) }}" download>⬇ Télécharger le PDF</a>
+  <a class="btn light" target="_blank" href="{{ url_for('doc_print', did=d.id) }}">🖨 Aperçu / imprimer</a>
   {% if d.status not in ('payee',) %}<a class="btn light" href="{{ url_for('doc_edit', did=d.id) }}">✏ Modifier</a>{% endif %}
 
   {% macro act(a, label, cls='') %}<form method="post" action="{{ url_for('doc_action', did=d.id) }}" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

@@ -151,7 +151,7 @@ def init_app(app, data_dir, get_db):
         h["Cross-Origin-Opener-Policy"] = "same-origin"
         h["Cross-Origin-Resource-Policy"] = "same-origin"
         h["Server"] = "zikos"
-        if request.endpoint == "receipt":
+        if request.endpoint in ("receipt", "doc_pdf"):
             # PDF/images : pas de CSP restrictive (le lecteur PDF de Chrome en souffre) ; types validés à l'envoi
             h["Content-Security-Policy"] = "frame-ancestors 'none'"
         else:
