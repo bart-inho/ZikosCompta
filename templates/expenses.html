@@ -5,14 +5,14 @@
     {% for y in range(today[:4]|int + 1, 2024, -1) %}<option {{ 'selected' if y|string == year }}>{{ y }}</option>{% endfor %}
   </select></form>
   <a class="btn small" href="{{ url_for('expense_edit') }}">+ Nouveau frais</a></h1>
-<table>
-<tr><th>N°</th><th>Date</th><th>Description</th><th>Catégorie</th><th>Reçu</th><th class="n">Montant</th></tr>
+<table class="stack">
+<tr class="hd"><th>N°</th><th>Date</th><th>Description</th><th>Catégorie</th><th>Reçu</th><th class="n">Montant</th></tr>
 {% for e in rows %}
 <tr class="click" data-href="{{ url_for('expense_edit', eid=e.id) }}">
-  <td>{{ e.number }}</td><td>{{ e.exp_date|dch }}</td><td>{{ e.description }}</td><td>{{ EXPENSE_CATS.get(e.category, e.category) }}{% if e.category == 'investissement' %} · {{ ASSET_CLASSES.get(e.asset_class, '° à classer')|truncate(22) }}{% endif %}</td>
-  <td>{% if e.receipt %}<a href="{{ url_for('receipt', p=e.receipt) }}" target="_blank">📎</a>{% endif %}</td>
-  <td class="n">{{ e.amount|chf }}</td></tr>
-{% else %}<tr><td colspan="6" class="muted">Aucun frais pour {{ year }}.</td></tr>
+  <td data-l="N°">{{ e.number }}</td><td data-l="Date">{{ e.exp_date|dch }}</td><td class="w" data-l="Description">{{ e.description }}</td><td class="w" data-l="Catégorie">{{ EXPENSE_CATS.get(e.category, e.category) }}{% if e.category == 'investissement' %} · {{ ASSET_CLASSES.get(e.asset_class, '° à classer').split(' (')[0] }}{% endif %}</td>
+  <td data-l="Reçu">{% if e.receipt %}<a href="{{ url_for('receipt', p=e.receipt) }}" target="_blank">📎</a>{% endif %}</td>
+  <td class="n" data-l="Montant">{{ e.amount|chf }}</td></tr>
+{% else %}<tr><td colspan="6" class="muted w">Aucun frais pour {{ year }}.</td></tr>
 {% endfor %}
 <tr><td colspan="5" class="tot">Total</td><td class="n tot">{{ total|chf }}</td></tr>
 </table>

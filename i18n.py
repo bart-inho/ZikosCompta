@@ -45,7 +45,7 @@ DOC = {
         "no_facture": "Numéro de facture", "no_devis": "Numéro de devis", "date": "Date",
         "due": "Payable jusqu'au", "valid": "Valable jusqu'au", "event": "Date de l'événement",
         "pos": "Pos", "desc": "Description", "qty": "Quantité", "unit": "Prix unitaire", "price": "Prix (CHF)",
-        "total": "Total", "print": "Imprimer / Enregistrer en PDF",
+        "total": "Total", "print": "Imprimer / Enregistrer en PDF", "share": "Partager",
         # QR-facture (textes imposés par la norme SIX)
         "receipt": "Récépissé", "payment": "Section paiement", "account": "Compte / Payable à",
         "payer": "Payable par", "currency": "Monnaie", "amount": "Montant", "depot": "Point de dépôt",
@@ -56,7 +56,7 @@ DOC = {
         "no_facture": "Rechnungsnummer", "no_devis": "Offertnummer", "date": "Datum",
         "due": "Zahlbar bis", "valid": "Gültig bis", "event": "Datum des Anlasses",
         "pos": "Pos", "desc": "Beschreibung", "qty": "Menge", "unit": "Einzelpreis", "price": "Preis (CHF)",
-        "total": "Total", "print": "Drucken / Als PDF speichern",
+        "total": "Total", "print": "Drucken / Als PDF speichern", "share": "Teilen",
         "receipt": "Empfangsschein", "payment": "Zahlteil", "account": "Konto / Zahlbar an",
         "payer": "Zahlbar durch", "currency": "Währung", "amount": "Betrag", "depot": "Annahmestelle",
         "info": "Zusätzliche Informationen", "info_no": "Rechnungsnr.",
@@ -112,6 +112,7 @@ REPORT = {
         "see_bilan": "Actifs, passifs et prélèvements et apports privés : voir le bilan au 31.12.{y}.",
         "see_cr": "Bénéfice ou perte : voir le compte de résultat {y}.",
         "pdf_cr": "Compte de résultat (PDF)", "pdf_bilan": "Bilan (PDF)",
+        "share_bilan": "Partager le bilan", "share_cr": "Partager le compte de résultat",
     },
     "de": {
         "title": "Buchhaltung", "h1": "Selbständige Erwerbstätigkeit – Abschluss", "who": "selbständige/r Musiker/in",
@@ -160,6 +161,7 @@ REPORT = {
         "see_bilan": "Aktiven, Passiven sowie Privatbezüge und -einlagen: siehe Bilanz per 31.12.{y}.",
         "see_cr": "Gewinn oder Verlust: siehe Erfolgsrechnung {y}.",
         "pdf_cr": "Erfolgsrechnung (PDF)", "pdf_bilan": "Bilanz (PDF)",
+        "share_bilan": "Bilanz teilen", "share_cr": "Erfolgsrechnung teilen",
     },
 }
 

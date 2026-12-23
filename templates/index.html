@@ -16,12 +16,12 @@
 <div class="card">
 <h3>Factures en attente de paiement</h3>
 {% if open_inv %}
-<table>
-<tr><th>N°</th><th>Client</th><th>Motif</th><th>Échéance</th><th class="n">Montant</th></tr>
+<table class="stack">
+<tr class="hd"><th>N°</th><th>Client</th><th>Motif</th><th>Échéance</th><th class="n">Montant</th></tr>
 {% for d in open_inv %}
 <tr class="click" data-href="{{ url_for('doc_view', did=d.id) }}">
-  <td>{{ d.number }}</td><td>{{ d.cname }}</td><td>{{ d.title }}</td>
-  <td class="{{ 'late' if d.late }}">{{ d.due_date|dch }}</td><td class="n">{{ d.total|chf }}</td></tr>
+  <td class="w" data-l="N°">{{ d.number }}</td><td class="w" data-l="Client">{{ d.cname or '' }}</td><td class="w" data-l="Motif">{{ d.title }}</td>
+  <td class="{{ 'late' if d.late }}" data-l="Échéance">{{ d.due_date|dch }}</td><td class="n" data-l="Montant">{{ d.total|chf }}</td></tr>
 {% endfor %}
 </table>
 {% else %}<p class="muted">Rien en attente 🎉</p>{% endif %}

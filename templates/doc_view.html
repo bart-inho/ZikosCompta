@@ -3,20 +3,23 @@
 <h1>{{ d.kind|capitalize }} {{ d.number or '(brouillon)' }} <span class="badge {{ d.status }}">{{ d.status }}</span></h1>
 {% if unset %}<div class="flash" role="status">Tes coordonnées ou ton IBAN sont encore ceux d'exemple :
   complète-les dans <a href="{{ url_for('settings_page') }}">Réglages</a> avant d'envoyer la facture.</div>{% endif %}
+{% if d.kind == 'facture' and total <= 0 %}<div class="flash" role="status">Total à 0.00 CHF : cette facture n'aura pas de QR code.
+  {% if d.status != 'payee' %}<a href="{{ url_for('doc_edit', did=d.id) }}">Indique le prix des positions</a>.{% endif %}</div>{% endif %}
 <div class="card">
   <b>{{ d.title }}</b><br>
   {% if c %}{{ c.name }} — {{ c.street }} {{ c.house_no }}, {{ c.zip }} {{ c.city }}<br>{% endif %}
   <span class="muted">Date {{ d.doc_date|dch }}{% if d.due_date and d.kind == 'facture' %} · échéance {{ d.due_date|dch }}{% endif %}
   {% if d.paid_date %} · payée le {{ d.paid_date|dch }}{% endif %}</span>
-  <table style="margin-top:12px">
-    <tr><th>Description</th><th>Type</th><th class="n">Qté</th><th class="n">Prix</th><th class="n">Total</th></tr>
-    {% for l in lines %}<tr><td>{{ l.description }}</td><td class="muted">{{ LINE_CATS[l.category] }}</td>
-      <td class="n">{{ '%.2f'|format(l.qty) }}</td><td class="n">{{ l.unit_price|chf }}</td><td class="n">{{ (l.qty*l.unit_price)|chf }}</td></tr>{% endfor %}
+  <table class="stack" style="margin-top:12px">
+    <tr class="hd"><th>Description</th><th>Type</th><th class="n">Qté</th><th class="n">Prix</th><th class="n">Total</th></tr>
+    {% for l in lines %}<tr><td class="w" data-l="Description">{{ l.description }}</td><td class="muted w" data-l="Type">{{ LINE_CATS[l.category] }}</td>
+      <td class="n" data-l="Quantité">{{ '%.2f'|format(l.qty) }}</td><td class="n" data-l="Prix">{{ l.unit_price|chf }}</td><td class="n w" data-l="Total">{{ (l.qty*l.unit_price)|chf }}</td></tr>{% endfor %}
     <tr><td colspan="4" class="tot">Total CHF</td><td class="n tot">{{ total|chf }}</td></tr>
   </table>
 </div>
 
 <div class="actions">
+  <a class="btn" href="{{ url_for('doc_pdf', did=d.id) }}" data-share hidden>📤 Partager le PDF</a>
   <a class="btn" href="{{ url_for('doc_pdf', did=d.id) }}" download>⬇ Télécharger le PDF</a>
   <a class="btn light" target="_blank" href="{{ url_for('doc_print', did=d.id) }}">🖨 Aperçu / imprimer</a>
   {% if d.status not in ('payee',) %}<a class="btn light" href="{{ url_for('doc_edit', did=d.id) }}">✏ Modifier</a>{% endif %}
