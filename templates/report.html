@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="{{ lang }}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
 <title>{{ L.title }} {{ r.year }} – {{ s.name }}</title>
 <style>
@@ -16,6 +17,31 @@ tr.sub td { font-weight:bold; border-top:.3mm solid #000; } tr.big td { font-wei
 .annex { break-before:page; }
 .noprint { position:fixed; top:10px; right:10px; display:flex; gap:8px; }
 .noprint * { font-size:14px; padding:6px 10px; }
+.noprint [hidden] { display:none; }
+/* @media screen : l'impression reste en A4. Boutons au-dessus du rapport, jamais par-dessus ; téléphone : listes en fiches */
+@media screen {
+  body { margin:16px auto; padding:0 14px; }
+  .noprint { position:static; flex-wrap:wrap; align-items:center; margin-bottom:20px; }
+}
+@media screen and (max-width: 640px) {
+  html { -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+  .noprint { display:grid; grid-template-columns:1fr 1fr; align-items:stretch; }
+  .noprint form { grid-column:1/-1; display:flex; gap:8px; padding:0; }
+  .noprint select { flex:1; min-width:0; font-size:16px; }
+  .noprint > a, .noprint > button { margin:0; display:flex; align-items:center; justify-content:center; text-align:center; min-height:44px;
+    border:1px solid #4458d6; border-radius:9px; background:#fff; color:#4458d6; font:600 14px Arial, Helvetica, sans-serif; text-decoration:none; }
+  .noprint > a[data-share] { background:#4458d6; color:#fff; }
+  .noprint > a[hidden] { display:none; }
+  h1, h2, td, div, p { overflow-wrap:anywhere; }
+  .cols { display:block; } .cols > div + div { margin-top:14px; }
+  .stack, .stack tbody { display:block; }
+  .stack tr { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:4px 12px; padding:8px 0; border-bottom:.2mm solid #999; }
+  .stack tr.hd, .stack td:empty { display:none; }
+  .stack td, table.list.stack td { padding:0; border:0; }
+  .stack td.w { grid-column:1/-1; }
+  .stack td[data-l]::before { content:attr(data-l); display:block; font-size:8pt; font-weight:normal; color:#555; text-align:left; }
+  .stack td.n { text-align:left; }
+}
 @media print { .noprint { display:none; } body { margin:0; } }
 </style><script src="{{ url_for('static', filename='app.js') }}" defer></script></head>
 <body>
@@ -23,9 +49,11 @@ tr.sub td { font-weight:bold; border-top:.3mm solid #000; } tr.big td { font-wei
   <form><select name="year" data-autosubmit>
     {% for y in range(today[:4]|int + 1, 2024, -1) %}<option {{ 'selected' if y == r.year }}>{{ y }}</option>{% endfor %}</select>
     <select name="lang" data-autosubmit>{% for k, v in LANGS.items() %}<option value="{{ k }}" {{ 'selected' if k == lang }}>{{ v }}</option>{% endfor %}</select></form>
+  <a href="{{ url_for('report_pdf', kind='bilan', year=r.year, lang=lang) }}" data-share hidden>📤 {{ L.share_bilan }}</a>
+  <a href="{{ url_for('report_pdf', kind='bilan', year=r.year, lang=lang) }}" download>⬇ {{ L.pdf_bilan }}</a>
+  <a href="{{ url_for('report_pdf', kind='resultat', year=r.year, lang=lang) }}" data-share hidden>📤 {{ L.share_cr }}</a>
+  <a href="{{ url_for('report_pdf', kind='resultat', year=r.year, lang=lang) }}" download>⬇ {{ L.pdf_cr }}</a>
   <button data-print>🖨 {{ L.print }}</button>
-  <a href="{{ url_for('report_pdf', kind='resultat', year=r.year, lang=lang) }}">⬇ {{ L.pdf_cr }}</a>
-  <a href="{{ url_for('report_pdf', kind='bilan', year=r.year, lang=lang) }}">⬇ {{ L.pdf_bilan }}</a>
   <a href="{{ url_for('export_year', year=r.year) }}" title="{{ L.zip_title }}">⬇ {{ L.zip }}</a>
   <a href="{{ url_for('index') }}">← {{ L.back }}</a>
 </div>
@@ -81,14 +109,14 @@ tr.sub td { font-weight:bold; border-top:.3mm solid #000; } tr.big td { font-wei
 
 <h2>{{ L.s_amort }} {{ r.year }}</h2>
 {% if r.assets %}
-<table class="list">
-  <tr><th>{{ L.a_bought }}</th><th>{{ L.a_item }}</th><th>{{ L.a_class }}</th><th class="n">{{ L.a_rate }}</th><th class="n">{{ L.a_cost }}</th>
+<table class="list stack">
+  <tr class="hd"><th>{{ L.a_bought }}</th><th>{{ L.a_item }}</th><th>{{ L.a_class }}</th><th class="n">{{ L.a_rate }}</th><th class="n">{{ L.a_cost }}</th>
     <th class="n">{{ L.a_open }}</th><th class="n">{{ L.a_amort }}</th><th class="n">{{ L.a_close }}</th></tr>
-  {% for a in r.assets %}<tr><td>{{ a.bought|dch }}</td><td>{{ a.number }} {{ a.item }}</td><td>{{ AC.get(a.cls) or '°' }}</td>
-    <td class="n">{{ '%d %%'|format(a.rate * 100) if a.rate else '–' }}</td><td class="n">{{ a.cost|chf }}</td>
-    <td class="n">{{ a.open|chf }}</td><td class="n">{{ a.amort|chf }}</td><td class="n">{{ a.close|chf }}</td></tr>{% endfor %}
-  <tr class="sub"><td colspan="5">{{ L.total }}</td><td class="n">{{ r.assets|sum(attribute='open')|chf }}</td>
-    <td class="n">{{ r.amort|chf }}</td><td class="n">{{ r.equipment|chf }}</td></tr>
+  {% for a in r.assets %}<tr><td data-l="{{ L.a_bought }}">{{ a.bought|dch }}</td><td class="w" data-l="{{ L.a_item }}">{{ a.number }} {{ a.item }}</td><td data-l="{{ L.a_class }}">{{ AC.get(a.cls) or '°' }}</td>
+    <td class="n" data-l="{{ L.a_rate }}">{{ '%d %%'|format(a.rate * 100) if a.rate else '–' }}</td><td class="n" data-l="{{ L.a_cost }}">{{ a.cost|chf }}</td>
+    <td class="n" data-l="{{ L.a_open }}">{{ a.open|chf }}</td><td class="n" data-l="{{ L.a_amort }}">{{ a.amort|chf }}</td><td class="n" data-l="{{ L.a_close }}">{{ a.close|chf }}</td></tr>{% endfor %}
+  <tr class="sub"><td colspan="5" class="w">{{ L.total }}</td><td class="n" data-l="{{ L.a_open }}">{{ r.assets|sum(attribute='open')|chf }}</td>
+    <td class="n" data-l="{{ L.a_amort }}">{{ r.amort|chf }}</td><td class="n w" data-l="{{ L.a_close }}">{{ r.equipment|chf }}</td></tr>
 </table>
 <p class="muted">{{ L.amort_note }}
   {% if r.pre_start %}<br>{{ L.amort_start_note.format(y=r.amort_start) }}{% endif %}
@@ -97,9 +125,9 @@ tr.sub td { font-weight:bold; border-top:.3mm solid #000; } tr.big td { font-wei
 
 <h2>{{ L.s4 }} 31.12.{{ r.year }}</h2>
 {% if r.debtor_rows %}
-<table class="list">
-  <tr><th>{{ L.invoice }}</th><th>{{ L.date }}</th><th>{{ L.client }}</th><th>{{ L.object }}</th><th class="n">CHF</th></tr>
-  {% for d in r.debtor_rows %}<tr><td>{{ d.number }}</td><td>{{ d.doc_date|dch }}</td><td>{{ d.cname or '' }}</td><td>{{ d.title or '' }}</td><td class="n">{{ d.total|chf }}</td></tr>{% endfor %}
+<table class="list stack">
+  <tr class="hd"><th>{{ L.invoice }}</th><th>{{ L.date }}</th><th>{{ L.client }}</th><th>{{ L.object }}</th><th class="n">CHF</th></tr>
+  {% for d in r.debtor_rows %}<tr><td data-l="{{ L.invoice }}">{{ d.number }}</td><td data-l="{{ L.date }}">{{ d.doc_date|dch }}</td><td class="w" data-l="{{ L.client }}">{{ d.cname or '' }}</td><td class="w" data-l="{{ L.object }}">{{ d.title or '' }}</td><td class="n" data-l="CHF">{{ d.total|chf }}</td></tr>{% endfor %}
   <tr class="sub"><td colspan="4">{{ L.open_total }}</td><td class="n">{{ r.debtors|chf }}</td></tr>
 </table>
 <p class="muted">{{ L.debt_note }}</p>
@@ -111,21 +139,21 @@ tr.sub td { font-weight:bold; border-top:.3mm solid #000; } tr.big td { font-wei
 <div class="annex">
 <h2>{{ L.annex_a }} {{ r.year }}</h2>
 {% if r.receipts %}
-<table class="list">
-  <tr><th>{{ L.paid_on }}</th><th>{{ L.doc }}</th><th>{{ L.payer }}</th><th>{{ L.object }}</th><th class="n">CHF</th></tr>
-  {% for d in r.receipts %}<tr><td>{{ d.paid_date|dch }}</td><td>{{ d.number }}{% if d.statement %} ({{ L.statement }}){% endif %}</td>
-    <td>{{ d.cname or '' }}</td><td>{{ d.title or '' }}{% if d.fee %} <span class="muted">({{ L.gross_fee.format(g=d.total|chf, f=d.fee|chf) }})</span>{% endif %}</td>
-    <td class="n">{{ d.total|chf }}</td></tr>{% endfor %}
+<table class="list stack">
+  <tr class="hd"><th>{{ L.paid_on }}</th><th>{{ L.doc }}</th><th>{{ L.payer }}</th><th>{{ L.object }}</th><th class="n">CHF</th></tr>
+  {% for d in r.receipts %}<tr><td data-l="{{ L.paid_on }}">{{ d.paid_date|dch }}</td><td data-l="{{ L.doc }}">{{ d.number }}{% if d.statement %} ({{ L.statement }}){% endif %}</td>
+    <td class="w" data-l="{{ L.payer }}">{{ d.cname or '' }}</td><td class="w" data-l="{{ L.object }}">{{ d.title or '' }}{% if d.fee %} <span class="muted">({{ L.gross_fee.format(g=d.total|chf, f=d.fee|chf) }})</span>{% endif %}</td>
+    <td class="n" data-l="CHF">{{ d.total|chf }}</td></tr>{% endfor %}
   <tr class="sub"><td colspan="4">{{ L.total }}</td><td class="n">{{ r.total_income|chf }}</td></tr>
 </table>
 {% else %}<p>{{ L.no_income }}</p>{% endif %}
 
 <h2>{{ L.annex_b }} {{ r.year }}</h2>
 {% if r.spendings %}
-<table class="list">
-  <tr><th>{{ L.date }}</th><th>{{ L.no }}</th><th>{{ L.supplier }}</th><th>{{ L.nature }}</th><th>{{ L.category }}</th><th class="n">CHF</th></tr>
-  {% for e in r.spendings %}<tr><td>{{ e.exp_date|dch }}</td><td>{{ e.number }}{% if not e.receipt %} °{% endif %}</td><td>{{ e.supplier or '' }}</td>
-    <td>{% if e.fee_of %}{{ L.fee_row }} {{ e.number }} – {% endif %}{{ e.description }}</td><td>{{ EC.get(e.category, e.category) }}</td><td class="n">{{ e.amount|chf }}</td></tr>{% endfor %}
+<table class="list stack">
+  <tr class="hd"><th>{{ L.date }}</th><th>{{ L.no }}</th><th>{{ L.supplier }}</th><th>{{ L.nature }}</th><th>{{ L.category }}</th><th class="n">CHF</th></tr>
+  {% for e in r.spendings %}<tr><td data-l="{{ L.date }}">{{ e.exp_date|dch }}</td><td data-l="{{ L.no }}">{{ e.number }}{% if not e.receipt %} °{% endif %}</td><td class="w" data-l="{{ L.supplier }}">{{ e.supplier or '' }}</td>
+    <td class="w" data-l="{{ L.nature }}">{% if e.fee_of %}{{ L.fee_row }} {{ e.number }} – {% endif %}{{ e.description }}</td><td class="w" data-l="{{ L.category }}">{{ EC.get(e.category, e.category) }}</td><td class="n" data-l="CHF">{{ e.amount|chf }}</td></tr>{% endfor %}
   <tr class="sub"><td colspan="5">{{ L.total_b.format(v=r.invest|chf) }}</td><td class="n">{{ (r.cash_costs + r.invest)|chf }}</td></tr>
 </table>
 <p class="muted">{{ L.no_receipt }}</p>

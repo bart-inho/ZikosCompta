@@ -14,7 +14,7 @@
 </svg>
 {%- endmacro -%}
 {%- set ep = request.endpoint -%}
-{%- set kind = (request.view_args or {}).get('kind') -%}
+{%- set nav_kind = (request.view_args or {}).get('kind') -%}{# pas « kind » : il masquerait celui des pages #}
 <!doctype html>
 <html lang="fr">
 <head>
@@ -39,10 +39,10 @@
   <nav aria-label="Navigation principale">
     <a href="{{ url_for('index') }}" class="{{ 'active' if ep == 'index' }}">{{ icon('home') }}Tableau de bord</a>
     <div class="navrow">
-      <a href="{{ url_for('doc_list', kind='facture') }}" class="{{ 'active' if kind == 'facture' }}">{{ icon('invoice') }}Factures</a>
+      <a href="{{ url_for('doc_list', kind='facture') }}" class="{{ 'active' if nav_kind == 'facture' }}">{{ icon('invoice') }}Factures</a>
       <a href="{{ url_for('doc_edit', kind='facture') }}" class="plus" title="Nouvelle facture" aria-label="Nouvelle facture">+</a>
     </div>
-    <a href="{{ url_for('doc_list', kind='devis') }}" class="{{ 'active' if kind == 'devis' }}">{{ icon('quote') }}Devis</a>
+    <a href="{{ url_for('doc_list', kind='devis') }}" class="{{ 'active' if nav_kind == 'devis' }}">{{ icon('quote') }}Devis</a>
     <a href="{{ url_for('incomes') }}" class="{{ 'active' if ep in ('incomes', 'income_edit') }}">{{ icon('income') }}Recettes</a>
     <a href="{{ url_for('expenses') }}" class="{{ 'active' if ep in ('expenses', 'expense_edit') }}">{{ icon('expense') }}Frais</a>
     <a href="{{ url_for('assets_page') }}" class="{{ 'active' if ep == 'assets_page' }}">{{ icon('box') }}Matériel</a>

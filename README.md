@@ -44,7 +44,8 @@ python zikos.py
 
 Depuis le code, les données sont dans `data/` à côté des sources. `python zikos.py --console` lance sans fenêtre.
 
-Vérifier la continuité des comptes d'une année à l'autre (base temporaire) : `python tests/test_continuite.py`
+Tests (base temporaire, `data/` n'est pas ouvert) : `python tests/test_continuite.py` (comptes d'une année à l'autre) et
+`python tests/test_factures.py` (factures, QR code, PDF, affichage téléphone).
 
 ## Compiler l'exécutable
 
