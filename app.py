@@ -110,6 +110,9 @@ DEFAULT_SETTINGS = {
     "amort_start": "2026",
 }
 
+# Encore à la valeur d'exemple = coordonnées pas complétées (sans la localité : on peut vraiment habiter Lausanne)
+UNSET_KEYS = ("name", "street", "iban")
+
 
 # ---------------------------------------------------------------- DB helpers
 def _private(path):
@@ -337,8 +340,11 @@ def ts(v):
 @app.url_defaults
 def static_version(endpoint, values):
     """?v=<date du fichier> : après une mise à jour, ni Cloudflare ni le navigateur ne servent l'ancien JS ou CSS."""
-    if endpoint == "static":
-        values["v"] = int(os.path.getmtime(os.path.join(app.static_folder, values["filename"])))
+    if endpoint == "static" and "filename" in values:
+        try:
+            values["v"] = int(os.path.getmtime(os.path.join(app.static_folder, values["filename"])))
+        except OSError:
+            pass
 
 
 @app.context_processor
@@ -488,7 +494,7 @@ def doc_edit(kind=None, did=None):
 def doc_view(did):
     d, c, lines = load_doc(did)
     s = settings()
-    unset = any(s.get(k) == DEFAULT_SETTINGS[k] for k in ("name", "street", "zip", "city", "iban"))
+    unset = any(s.get(k) == DEFAULT_SETTINGS[k] for k in UNSET_KEYS)
     default_due = (date.today() + timedelta(days=int(s["payment_days"]))).isoformat()  # facture créée depuis un devis
     return render_template("doc_view.html", d=d, c=c, lines=lines, total=doc_total(did), unset=unset,
                            default_due=default_due, frozen_iban=json.loads(d["payee"] or "{}").get("iban"))
@@ -497,6 +503,8 @@ def doc_view(did):
 def load_doc(did):
     d = db().execute("SELECT * FROM documents WHERE id=?", (did,)).fetchone() or abort(404)
     c = db().execute("SELECT * FROM clients WHERE id=?", (d["client_id"],)).fetchone()
+    if c:  # adresse pas encore complétée (client importé) : vide, pas « None » sur la facture
+        c = {k: c[k] or "" for k in c.keys()}
     lines = db().execute("SELECT * FROM lines WHERE doc_id=? ORDER BY pos", (did,)).fetchall()
     return d, c, lines
 
@@ -1180,7 +1188,7 @@ def settings_render(s):
     pks = [] if security.LOCAL else auth_db().execute(
         "SELECT id, name, created, last_used FROM passkeys WHERE user_id=? ORDER BY created", (session["uid"],)).fetchall()
     # Coordonnées encore celles d'exemple : les factures et la QR-facture seraient fausses
-    unset = [k for k in ("name", "street", "zip", "city", "iban") if s.get(k) == DEFAULT_SETTINGS[k]]
+    unset = [k for k in UNSET_KEYS if s.get(k) == DEFAULT_SETTINGS[k]]
     sessions = [] if security.LOCAL else account.open_sessions(auth_db(), session["uid"])
     return render_template("settings.html", s=s, years=yrs, can_import=empty, passkeys=pks, unset=unset, sessions=sessions)
 

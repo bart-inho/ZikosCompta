@@ -7,7 +7,7 @@
   <div class="card kpi ok"><div class="l">Nouveaux clients {{ st.year }}</div><div class="v">{{ st.new_count }}</div>
     <div class="muted">première facture cette année</div></div>
 </div>
-<div class="grid">
+<div class="grid lists">
   <div class="card">
     <h3>Les plus réguliers · 6 derniers mois</h3>
     {% if st.recurring %}<table>
@@ -24,17 +24,17 @@
     </table>{% else %}<p class="muted">Aucune facture émise pour l'instant.</p>{% endif %}
   </div>
 </div>
-<table>
-<tr><th>Nom</th><th>Adresse</th><th>E-mail</th><th></th></tr>
+<table class="stack">
+<tr class="hd"><th>Nom</th><th>Adresse</th><th>E-mail</th><th></th></tr>
 {% for c in clients %}
 <tr class="click" data-href="{{ url_for('client_edit', cid=c.id) }}">
-  <td>{{ c.name }}{% if c.contact %}<br><span class="muted">{{ c.contact }}</span>{% endif %}</td>
-  <td>{{ c.street or '' }} {{ c.house_no or '' }}{% if c.zip or c.city %}, {{ c.zip or '' }} {{ c.city or '' }}{% endif %}</td><td>{{ c.email or '' }}</td>
-  <td class="n">{% if c.ndocs %}<span class="muted" title="Un client avec des factures ou devis ne peut pas être supprimé">{{ c.ndocs }} doc.</span>
+  <td class="w" data-l="Nom">{{ c.name }}{% if c.contact %}<br><span class="muted">{{ c.contact }}</span>{% endif %}</td>
+  <td class="w" data-l="Adresse">{% if c.street or c.zip or c.city %}{{ c.street or '' }} {{ c.house_no or '' }}{% if c.zip or c.city %}, {{ c.zip or '' }} {{ c.city or '' }}{% endif %}{% endif %}</td><td class="w" data-l="E-mail">{{ c.email or '' }}</td>
+  <td class="n w">{% if c.ndocs %}<span class="muted" title="Un client avec des factures ou devis ne peut pas être supprimé">{{ c.ndocs }} doc.</span>
     {% else %}<form method="post" action="{{ url_for('client_delete', cid=c.id) }}" class="inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button class="small light" data-confirm="Supprimer le client « {{ c.name }} » ?">Supprimer</button></form>{% endif %}</td></tr>
-{% else %}<tr><td colspan="4" class="muted">Aucun client pour l'instant.</td></tr>
+{% else %}<tr><td colspan="4" class="muted w">Aucun client pour l'instant.</td></tr>
 {% endfor %}
 </table>
 {% endblock %}

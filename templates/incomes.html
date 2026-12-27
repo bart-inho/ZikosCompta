@@ -7,18 +7,18 @@
   <a class="btn small" href="{{ url_for('income_edit') }}">+ Nouvelle recette</a></h1>
 <p class="muted">Argent reçu sans facture émise dans ZikosCompta : décomptes SUISA ou Swissperform, plateformes de cours,
   cachets payés sur décompte de l'organisateur. Les factures payées comptent déjà en recettes.</p>
-<table>
-<tr><th>N°</th><th>Date</th><th>Payeur</th><th>Description</th><th>Catégorie</th><th>Décompte</th>
+<table class="stack">
+<tr class="hd"><th>N°</th><th>Date</th><th>Payeur</th><th>Description</th><th>Catégorie</th><th>Décompte</th>
   <th class="n">Brut</th><th class="n">Commission</th><th class="n">Versé</th></tr>
 {% for e in rows %}
 <tr class="click" data-href="{{ url_for('income_edit', iid=e.id) }}">
-  <td>{{ e.number }}</td><td>{{ e.inc_date|dch }}</td><td>{{ e.payer or '' }}</td><td>{{ e.description }}</td>
-  <td>{{ LINE_CATS.get(e.category, e.category) }}</td>
-  <td>{% if e.receipt %}<a href="{{ url_for('receipt', p=e.receipt) }}" target="_blank">📎</a>{% endif %}</td>
-  <td class="n">{{ e.gross|chf }}</td><td class="n">{{ (e.fee or 0)|chf }}</td><td class="n">{{ (e.gross - (e.fee or 0))|chf }}</td></tr>
-{% else %}<tr><td colspan="9" class="muted">Aucune recette sur décompte pour {{ year }}.</td></tr>
+  <td data-l="N°">{{ e.number }}</td><td data-l="Date">{{ e.inc_date|dch }}</td><td class="w" data-l="Payeur">{{ e.payer or '' }}</td><td class="w" data-l="Description">{{ e.description }}</td>
+  <td class="w" data-l="Catégorie">{{ LINE_CATS.get(e.category, e.category) }}</td>
+  <td data-l="Décompte">{% if e.receipt %}<a href="{{ url_for('receipt', p=e.receipt) }}" target="_blank">📎</a>{% endif %}</td>
+  <td class="n" data-l="Brut">{{ e.gross|chf }}</td><td class="n" data-l="Commission">{{ (e.fee or 0)|chf }}</td><td class="n" data-l="Versé">{{ (e.gross - (e.fee or 0))|chf }}</td></tr>
+{% else %}<tr><td colspan="9" class="muted w">Aucune recette sur décompte pour {{ year }}.</td></tr>
 {% endfor %}
-<tr><td colspan="6" class="tot">Total</td><td class="n tot">{{ gross|chf }}</td><td class="n tot">{{ fee|chf }}</td>
-  <td class="n tot">{{ (gross - fee)|chf }}</td></tr>
+<tr><td colspan="6" class="tot w">Total</td><td class="n tot" data-l="Brut">{{ gross|chf }}</td><td class="n tot" data-l="Commission">{{ fee|chf }}</td>
+  <td class="n tot" data-l="Versé">{{ (gross - fee)|chf }}</td></tr>
 </table>
 {% endblock %}

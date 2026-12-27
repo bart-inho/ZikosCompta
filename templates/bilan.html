@@ -4,10 +4,11 @@
   <div class="card kpi {{ cls }}"><div class="l">{{ label }}</div><div class="v">{{ value|chf }} <small>CHF</small></div>
     {% if prev %}<div class="muted">{{ r.year - 1 }} : {{ before|chf }}</div>{% endif %}</div>
 {% endmacro %}
-{% macro download(kind, title, text) %}
-  <a class="btn dl" href="{{ url_for('report_pdf', kind=kind, year=r.year, lang=lang) }}">
+{% macro download(kind, title, text, share) %}
+  <div><a class="btn dl" href="{{ url_for('report_pdf', kind=kind, year=r.year, lang=lang) }}">
     <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M6 10l6 6 6-6M4 21h16"/></svg>
     <span><b>{{ title }}</b><small>{{ text }}</small></span></a>
+    <a class="btn light share" href="{{ url_for('report_pdf', kind=kind, year=r.year, lang=lang) }}" data-share hidden>📤 {{ share }}</a></div>
 {% endmacro %}
 {% macro bars(rows, names, total, cls) %}
   {% for k, v in rows %}
@@ -24,8 +25,8 @@
   {% if not closed %}<span class="badge">Provisoire</span>{% endif %}</h1>
 
 <div class="dls">
-  {{ download('bilan', 'Télécharger le bilan', 'PDF · actifs, passifs, capital, amortissements') }}
-  {{ download('resultat', 'Télécharger le compte de résultat', 'PDF · recettes, dépenses et relevés détaillés') }}
+  {{ download('bilan', 'Télécharger le bilan', 'PDF · actifs, passifs, capital, amortissements', 'Partager le bilan') }}
+  {{ download('resultat', 'Télécharger le compte de résultat', 'PDF · recettes, dépenses et relevés détaillés', 'Partager le compte de résultat') }}
 </div>
 <div class="actions dlopts">
   <form class="yearsel"><input type="hidden" name="year" value="{{ r.year }}">Langue des PDF
