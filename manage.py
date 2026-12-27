@@ -1,18 +1,19 @@
-"""Gestion des comptes ZikosCompta (en ligne de commande, jamais depuis le web).
+"""Gestion des comptes ZikosCompta en ligne de commande (l'espace /admin couvre l'usage courant).
 Chaque compte a sa propre base et ses propres justificatifs (data/users/<id>/).
+  python manage.py admin <nom>     crée un compte administrateur pour /admin (sans comptabilité)
+  python manage.py test-mail <adresse>  vérifie la configuration SMTP (ZIKOS_SMTP_*)
   python manage.py add             crée un compte + 2FA (alias : setup)
-  python manage.py reset <nom>     nouveau mot de passe + nouveau 2FA + nouveaux codes de secours (révoque les passkeys)
+  python manage.py reset <nom>     (compte ou administrateur) nouveau mot de passe + nouveau 2FA + nouveaux codes de secours (révoque les passkeys)
   python manage.py list            liste les comptes
   python manage.py delete <nom>    supprime le compte ; ses données sont mises de côté (data/deleted/)
   python manage.py invite [heures] lien d'invitation à usage unique (48 h par défaut, 168 max)
   python manage.py invites         liste les invitations
   python manage.py revoke-invites  annule toutes les invitations non utilisées
 L'adresse du site vient de ZIKOS_URL (défaut https://zikos-compta.ch).
-L'invité doit aussi être autorisé dans Cloudflare Access (son e-mail dans la politique).
+Si le site est derrière Cloudflare Access, l'invité doit aussi y être autorisé (son e-mail dans la politique).
 """
 import getpass
 import os
-import secrets
 import sqlite3
 import sys
 import time
@@ -21,7 +22,9 @@ import pyotp
 import segno
 from werkzeug.security import generate_password_hash
 
+import admin
 import app as A
+import mailer
 import security as S
 
 
@@ -72,15 +75,33 @@ def add(con):
     show_secrets(name, secret, plain)
 
 
+def add_admin(con, name):
+    """Compte de rôle « admin » : ouvre /admin seulement, n'a ni base comptable ni justificatifs."""
+    if not A.USERNAME_RE.match(name):
+        sys.exit("Nom : 3 à 40 caractères (lettres, chiffres, . _ -).")
+    if con.execute("SELECT 1 FROM users WHERE username=?", (name,)).fetchone():
+        sys.exit("Ce nom existe déjà : choisis un nom différent de ton compte de compta.")
+    pw = generate_password_hash(ask_password())
+    secret, plain, hashed = S.new_user_secrets()
+    con.execute("INSERT INTO users (username, pw_hash, totp_secret, recovery, role, created) VALUES (?,?,?,?,'admin',?)",
+                (name, pw, secret, hashed, int(time.time())))
+    con.commit()
+    show_secrets(name, secret, plain)
+
+
+def test_mail(to):
+    if not mailer.configured():
+        sys.exit("ZIKOS_SMTP_HOST n'est pas défini : aucun e-mail ne partira.")
+    mailer.send(to, "ZikosCompta : test", "La configuration e-mail de ZikosCompta fonctionne.")
+    print(f"Envoyé à {to}. Vérifie aussi le dossier des indésirables.")
+
+
 def invite(con, hours):
     hours = max(1, min(int(hours), 168))
-    token = secrets.token_urlsafe(32)
-    now = int(time.time())
-    con.execute("INSERT INTO invites (token_hash, created, expires) VALUES (?,?,?)", (S._h(token), now, now + hours * 3600))
+    link = admin.new_invite(con, hours)
     con.commit()
-    base = os.environ.get("ZIKOS_URL", "https://zikos-compta.ch").rstrip("/")
-    print(f"Lien d'invitation (usage unique, valable {hours} h) :\n\n  {base}/invite/{token}\n")
-    print("Envoie-le à une seule personne. Son e-mail doit aussi être autorisé dans Cloudflare Access.")
+    print(f"Lien d'invitation (usage unique, valable {hours} h) :\n\n  {link}\n")
+    print("Envoie-le à une seule personne. Derrière Cloudflare Access, son e-mail doit aussi y être autorisé.")
 
 
 def list_invites(con):
@@ -104,11 +125,15 @@ def reset(con, name):
     user = find(con, name)
     pw = generate_password_hash(ask_password())
     secret, plain, hashed = S.new_user_secrets()
-    con.execute("UPDATE users SET pw_hash=?, totp_secret=?, last_totp_step=0, recovery=? WHERE id=?",
+    con.execute("UPDATE users SET pw_hash=?, totp_secret=?, last_totp_step=0, recovery=?, must_change=0 WHERE id=?",
                 (pw, secret, hashed, user["id"]))
     # Réinitialisation = appareil perdu ou compte compromis : les passkeys sont révoquées aussi
     n = con.execute("DELETE FROM passkeys WHERE user_id=?", (user["id"],)).rowcount
+    con.execute("DELETE FROM resets WHERE user_id=?", (user["id"],))
+    S.revoke_sessions(con, user["id"])
+    S.event(con, "password_reset", user["id"], "en ligne de commande")
     con.commit()
+    S.notify(con, user["id"], "Le mot de passe et le 2FA de ton compte ont été réinitialisés par l'administrateur.")
     if n:
         print(f"{n} passkey(s) révoquée(s) : ajoute-les à nouveau dans Réglages.")
     show_secrets(name, secret, plain)
@@ -125,7 +150,8 @@ def delete(con, name):
         dest = os.path.join(dest_root, f"{user['id']}-{name}-{time.strftime('%Y%m%d-%H%M%S')}")
         os.replace(src, dest)
         print(f"Données mises de côté dans {dest}")
-    con.execute("DELETE FROM passkeys WHERE user_id=?", (user["id"],))
+    for t in ("passkeys", "sessions", "events", "resets"):
+        con.execute(f"DELETE FROM {t} WHERE user_id=?", (user["id"],))
     con.execute("DELETE FROM users WHERE id=?", (user["id"],))
     con.commit()
     print("Compte supprimé.")
@@ -138,6 +164,10 @@ def main(argv):
     S.ensure_schema(con)
     if cmd in ("add", "setup") and len(argv) == 2:
         add(con)
+    elif cmd == "admin" and len(argv) == 3:
+        add_admin(con, argv[2])
+    elif cmd == "test-mail" and len(argv) == 3:
+        test_mail(argv[2])
     elif cmd == "reset" and len(argv) == 3:
         reset(con, argv[2])
     elif cmd == "delete" and len(argv) == 3:
@@ -151,8 +181,8 @@ def main(argv):
         con.commit()
         print(f"{n} invitation(s) annulée(s).")
     elif cmd == "list" and len(argv) == 2:
-        for u in con.execute("SELECT id, username FROM users ORDER BY id"):
-            print(f"{u['id']:>4}  {u['username']}")
+        for u in con.execute("SELECT id, username, role, disabled FROM users ORDER BY id"):
+            print(f"{u['id']:>4}  {u['username']}{'  (admin)' if u['role'] == 'admin' else ''}{'  (bloqué)' if u['disabled'] else ''}")
     else:
         sys.exit(__doc__)
 

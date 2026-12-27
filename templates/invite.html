@@ -26,10 +26,14 @@
     <label>Nom d'utilisateur</label>
     <input name="username" value="{{ username }}" autocomplete="username" required autofocus
            minlength="3" maxlength="40" pattern="[A-Za-z0-9._\-]{3,40}">
+    <label>E-mail (alertes de sécurité)</label>
+    <input name="email" type="email" value="{{ email or '' }}" autocomplete="email" required maxlength="254">
     <label>Mot de passe (12 caractères minimum)</label>
     <input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="200">
     <label>Confirmer le mot de passe</label>
     <input name="password2" type="password" autocomplete="new-password" required minlength="12" maxlength="200">
+    <p class="muted">Pour la sécurité, tes connexions (date, adresse IP, appareil) sont gardées 90 jours et visibles par
+      l'administrateur du site.</p>
     <p><button>Continuer</button></p>
   </form>
 

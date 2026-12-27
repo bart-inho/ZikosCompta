@@ -7,7 +7,8 @@
   <b>{{ d.title }}</b><br>
   {% if c %}{{ c.name }} — {{ c.street }} {{ c.house_no }}, {{ c.zip }} {{ c.city }}<br>{% endif %}
   <span class="muted">Date {{ d.doc_date|dch }}{% if d.due_date and d.kind == 'facture' %} · échéance {{ d.due_date|dch }}{% endif %}
-  {% if d.paid_date %} · payée le {{ d.paid_date|dch }}{% endif %}</span>
+  {% if d.paid_date %} · payée le {{ d.paid_date|dch }}{% endif %}
+  {% if frozen_iban %}<br>IBAN et coordonnées figés à l'émission : {{ frozen_iban }}{% endif %}</span>
   <table style="margin-top:12px">
     <tr><th>Description</th><th>Type</th><th class="n">Qté</th><th class="n">Prix</th><th class="n">Total</th></tr>
     {% for l in lines %}<tr><td>{{ l.description }}</td><td class="muted">{{ LINE_CATS[l.category] }}</td>

@@ -46,6 +46,8 @@ Depuis le code, les données sont dans `data/` à côté des sources. `python zi
 
 Vérifier la continuité des comptes d'une année à l'autre (base temporaire) : `python tests/test_continuite.py`
 
+Vérifier la sécurité du mode en ligne (sessions, confirmations, IBAN figé, `/admin`) : `python tests/test_securite.py`
+
 ## Compiler l'exécutable
 
 ```bash
@@ -70,7 +72,8 @@ Comptes en ligne de commande : `python manage.py` (ajout, invitation, réinitial
 | | Logiciel local (`zikos.py`, exécutable) | En ligne (`deploy/`) |
 |---|---|---|
 | Accès | profils sans mot de passe | mot de passe + 2FA, passkeys en option |
-| Comptes | créés dans l'app | `manage.py` (ajout, lien d'invitation) |
+| Comptes | créés dans l'app | sur invitation, gérés dans `/admin` ou avec `manage.py` |
+| Changement d'IBAN, de coordonnées, de mot de passe | libre | confirmé par passkey (sinon code 2FA), alerte par e-mail |
 | Déconnexion auto | non | après 30 min d'inactivité |
 
 Le mode local est activé par `ZIKOS_LOCAL=1` (fait par `zikos.py`). Toutes les autres fonctionnalités sont communes.

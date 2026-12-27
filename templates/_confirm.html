@@ -1,0 +1,15 @@
+{# Confirmation d'un changement sensible, à placer dans un <form> : voir passkeys.confirm() #}
+<input type="hidden" name="confirm_pk" value="">
+<div class="flash" data-pk-msg hidden></div>
+{% if has_passkeys() %}
+<p><button type="button" data-pk-confirm hidden>🔑 Confirmer avec ma passkey</button></p>
+<details><summary class="muted">Passkey indisponible ? Utiliser un code de secours</summary>
+  <label for="confirm_code">Code de secours (usage unique)</label>
+  <input id="confirm_code" name="confirm_code" autocomplete="off" maxlength="20">
+  <p><button class="light">Confirmer avec ce code</button></p>
+</details>
+{% else %}
+<label for="confirm_code">Code 2FA à 6 chiffres (ou code de secours)</label>
+<input id="confirm_code" name="confirm_code" inputmode="numeric" autocomplete="one-time-code" required maxlength="20">
+<p><button>Confirmer</button></p>
+{% endif %}

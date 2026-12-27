@@ -3,6 +3,7 @@ Lancer : python zikos.py  (ouvre le navigateur ; voir README.md)
 """
 import hmac
 import io
+import json
 import os
 import re
 import sqlite3
@@ -19,8 +20,11 @@ from flask import (Flask, abort, g, redirect, render_template, request,
                    send_file, send_from_directory, session, url_for, flash)
 from markupsafe import Markup
 
+import account
+import admin
 import i18n
 import import_clubdesk as clubdesk
+import mailer
 import passkeys
 import pdfdoc
 import reportpdf
@@ -52,7 +56,7 @@ CREATE TABLE IF NOT EXISTS documents (
   number TEXT, client_id INTEGER REFERENCES clients(id), title TEXT,
   doc_date TEXT, due_date TEXT, event_date TEXT, intro TEXT,
   status TEXT NOT NULL DEFAULT 'brouillon',            -- facture: brouillon/envoyee/payee/annulee ; devis: brouillon/envoye/accepte/refuse
-  paid_date TEXT, source_id INTEGER, lang TEXT DEFAULT 'fr');
+  paid_date TEXT, source_id INTEGER, lang TEXT DEFAULT 'fr', payee TEXT);
 CREATE TABLE IF NOT EXISTS lines (
   id INTEGER PRIMARY KEY, doc_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
   pos INTEGER, description TEXT, qty REAL, unit_price REAL, category TEXT DEFAULT 'prestation');
@@ -69,7 +73,8 @@ CREATE TABLE IF NOT EXISTS years (year INTEGER PRIMARY KEY, opening_bank REAL DE
 """
 # Colonnes ajoutées après coup : ajoutées aux bases existantes au premier accès
 ADDED_COLUMNS = {"expenses": {"supplier": "TEXT", "asset_class": "TEXT"}, "years": {"closing_bank": "REAL"},
-                 "documents": {"lang": "TEXT DEFAULT 'fr'"}}
+                 # payee : coordonnées et IBAN figés (JSON), voir freeze_payee ; NULL = réglages actuels
+                 "documents": {"lang": "TEXT DEFAULT 'fr'", "payee": "TEXT"}}
 # Amortissement dégressif sur la valeur comptable : taux annuels de l'AFC (notice A 1995, entreprises commerciales).
 # Méthode linéaire (sur le prix d'achat) : la moitié de ces taux. Libellés : i18n.ASSET_CLASSES.
 ASSET_RATES = {
@@ -148,7 +153,7 @@ USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{3,40}$")
 PROFILE_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,40}$")
 
 
-def create_account(con, name, pw_hash, totp_secret, recovery_hashed, invite_hash=None, used_step=0):
+def create_account(con, name, pw_hash, totp_secret, recovery_hashed, invite_hash=None, used_step=0, email=None):
     """Crée un compte et son dossier de données, en une transaction. Renvoie l'id.
     Avec invite_hash, l'invitation est consommée dans la même transaction (une seule fois).
     used_step : pas TOTP déjà utilisé (le code saisi à l'invitation ne resservira pas à la connexion).
@@ -157,8 +162,9 @@ def create_account(con, name, pw_hash, totp_secret, recovery_hashed, invite_hash
         raise ValueError("Nom du profil : 1 à 40 caractères." if security.LOCAL else
                          "Nom d'utilisateur : 3 à 40 caractères (lettres, chiffres, . _ -).")
     try:
-        cur = con.execute("INSERT INTO users (username,pw_hash,totp_secret,last_totp_step,recovery) VALUES (?,?,?,?,?)",
-                          (name, pw_hash, totp_secret, used_step, recovery_hashed))
+        cur = con.execute("""INSERT INTO users (username,pw_hash,totp_secret,last_totp_step,recovery,email,created)
+                             VALUES (?,?,?,?,?,?,?)""",
+                          (name, pw_hash, totp_secret, used_step, recovery_hashed, email, int(time.time())))
     except sqlite3.IntegrityError:
         con.rollback()
         raise ValueError("Ce nom est déjà pris.")
@@ -174,6 +180,7 @@ def create_account(con, name, pw_hash, totp_secret, recovery_hashed, invite_hash
         con.rollback()
         raise ValueError(f"{user_dir(uid)} existe déjà : déplace-le avant de créer un compte.")
     init_user_data(uid)
+    security.event(con, "account_created", uid)
     con.commit()
     return uid
 
@@ -217,6 +224,8 @@ def close_db(_):
 
 security.init_app(app, DATA_DIR, auth_db)
 passkeys.init_app(app, auth_db)
+account.init_app(app, auth_db)
+admin.init_app(app, auth_db, user_dir)
 
 
 def migrate_legacy():
@@ -264,6 +273,25 @@ def init_db():
 
 def settings():
     return {r["key"]: r["value"] for r in db().execute("SELECT * FROM settings")}
+
+
+# Ce qu'une facture émise garde : le compte à créditer, son titulaire et la référence de paiement vont ensemble
+PAYEE_KEYS = ("iban", "name", "street", "house_no", "zip", "city", "qr_message")
+
+
+def freeze_payee(s):
+    """À appeler juste avant un changement de PAYEE_KEYS, avec les anciens réglages : les factures déjà émises
+    les gardent, seules les suivantes (et les brouillons) prennent les nouveaux.
+    Coordonnées d'exemple : rien à figer, la facture n'était pas payable."""
+    if any(s.get(k) == DEFAULT_SETTINGS[k] for k in ("iban", "name")):
+        return
+    db().execute("UPDATE documents SET payee=? WHERE kind='facture' AND status!='brouillon' AND payee IS NULL",
+                 (json.dumps({k: s.get(k, "") for k in PAYEE_KEYS}, ensure_ascii=False),))
+
+
+def doc_settings(d):
+    """Réglages à utiliser pour ce document : ceux de son émission s'ils ont changé depuis."""
+    return {**settings(), **json.loads(d["payee"] or "{}")}
 
 
 def next_number(key):
@@ -453,7 +481,7 @@ def doc_view(did):
     unset = any(s.get(k) == DEFAULT_SETTINGS[k] for k in ("name", "street", "zip", "city", "iban"))
     default_due = (date.today() + timedelta(days=int(s["payment_days"]))).isoformat()  # facture créée depuis un devis
     return render_template("doc_view.html", d=d, c=c, lines=lines, total=doc_total(did), unset=unset,
-                           default_due=default_due)
+                           default_due=default_due, frozen_iban=json.loads(d["payee"] or "{}").get("iban"))
 
 
 def load_doc(did):
@@ -471,7 +499,7 @@ def doc_action(did):
         if not d["number"]:
             kind = "invoice" if d["kind"] == "facture" else "quote"
             prefix = settings().get("prefix_" + kind, "")
-            db().execute("UPDATE documents SET number=? WHERE id=?", (f"{prefix}{next_number('next_' + kind)}", did))
+            db().execute("UPDATE documents SET number=?, payee=NULL WHERE id=?", (f"{prefix}{next_number('next_' + kind)}", did))
         db().execute("UPDATE documents SET status=? WHERE id=?", ("envoyee" if d["kind"] == "facture" else "envoye", did))
     elif a == "payee":
         db().execute("UPDATE documents SET status='payee', paid_date=? WHERE id=?", (request.form.get("paid_date") or date.today().isoformat(), did))
@@ -515,7 +543,7 @@ def doc_action(did):
 @app.route("/doc/<int:did>/print")
 def doc_print(did):
     d, c, lines = load_doc(did)
-    s = settings()
+    s = doc_settings(d)
     lg = i18n.lang(d["lang"])
     L = i18n.DOC[lg]
     total = doc_total(did)
@@ -531,7 +559,7 @@ def doc_print(did):
 def doc_pdf(did):
     """Vrai fichier PDF à télécharger (sur smartphone, « Imprimer > PDF » ne marche pas toujours)."""
     d, c, lines = load_doc(did)
-    s = settings()
+    s = doc_settings(d)
     lg = i18n.lang(d["lang"])
     L = i18n.DOC[lg]
     total = doc_total(did)
@@ -1032,6 +1060,15 @@ def settings_errors(f):
     return errs
 
 
+# Champs dont le changement demande une confirmation (passkey ou 2FA) et déclenche un e-mail d'alerte
+SENSITIVE = {"iban": "IBAN", "qr_message": "Message au destinataire", "name": "Nom", "street": "Rue", "house_no": "N°",
+             "zip": "NPA", "city": "Localité", "email": "E-mail", "phone": "Téléphone"}
+
+
+def mask_iban(v):
+    return f"{v[:4]} … {v[-6:]}" if len(v) > 12 else v
+
+
 @app.route("/reglages", methods=["GET", "POST"])
 def settings_page():
     s = settings()
@@ -1043,18 +1080,25 @@ def settings_page():
                 flash(e)
             s = {**s, **{k: f[k] for k in DEFAULT_SETTINGS if k in f}}
             return settings_render(s), 400
-        for k in DEFAULT_SETTINGS:
-            if k in f:
-                v = f[k].strip()
-                if k == "iban":  # format lisible : CH93 0076 2011 6238 5295 7
-                    v = " ".join(re.findall(".{1,4}", v.replace(" ", "").upper()))
-                if k.startswith("intro_") and s.get(k) != v:
-                    # Les brouillons qui ont encore l'ancien texte prennent le nouveau (les documents émis gardent le leur)
-                    kind, _, lg = k[len("intro_"):].partition("_")
-                    db().execute("""UPDATE documents SET intro=? WHERE kind=? AND status='brouillon'
-                                    AND COALESCE(lang,'fr')=? AND intro=?""", (v, kind, lg or "fr", s.get(k)))
-                db().execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                             (k, v))
+        new = {k: f[k].strip() for k in DEFAULT_SETTINGS if k in f}
+        if "iban" in new:  # format lisible : CH93 0076 2011 6238 5295 7
+            new["iban"] = " ".join(re.findall(".{1,4}", new["iban"].replace(" ", "").upper()))
+        changed = [k for k in SENSITIVE if k in new and new[k] != s.get(k, "")]
+        if changed and not security.LOCAL:
+            problem = passkeys.confirm(auth_db(), f)
+            if problem is not None:
+                return passkeys.confirm_page(url_for("settings_page"), [(SENSITIVE[k], s.get(k, ""), new[k]) for k in changed],
+                                             problem, f.items(multi=True))
+        if any(k in PAYEE_KEYS for k in changed):
+            freeze_payee(s)
+        for k, v in new.items():
+            if k.startswith("intro_") and s.get(k) != v:
+                # Les brouillons qui ont encore l'ancien texte prennent le nouveau (les documents émis gardent le leur)
+                kind, _, lg = k[len("intro_"):].partition("_")
+                db().execute("""UPDATE documents SET intro=? WHERE kind=? AND status='brouillon'
+                                AND COALESCE(lang,'fr')=? AND intro=?""", (v, kind, lg or "fr", s.get(k)))
+            db().execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                         (k, v))
         if f.get("year"):
             closing = f.get("closing_bank", "").strip()
             opening = f.get("opening_bank", "").strip()  # vide : repris du 31.12 de l'année précédente
@@ -1062,9 +1106,29 @@ def settings_page():
                             DO UPDATE SET opening_bank=excluded.opening_bank, closing_bank=excluded.closing_bank""",
                          (int(f["year"]), float(opening) if opening else None, float(closing) if closing else None))
         db().commit()
-        flash("Réglages enregistrés.")
+        alert_changes(s, new, changed)
+        flash("Réglages enregistrés." + (" Les factures déjà émises gardent l'ancien IBAN." if "iban" in changed else ""))
         return redirect(url_for("settings_page"))
     return settings_render(s)
+
+
+def alert_changes(old, new, changed):
+    """Journal et e-mail après un changement sensible. Les valeurs ne partent pas par e-mail (IBAN : masqué)."""
+    con, uid = auth_db(), session["uid"]
+    what = []
+    if "iban" in changed:
+        what.append(f"L'IBAN de tes prochaines factures a changé : {mask_iban(old['iban'])} → {mask_iban(new['iban'])}.")
+    others = [SENSITIVE[k] for k in changed if k != "iban"]
+    if others:
+        what.append(f"Données modifiées : {', '.join(others)}.")
+    if not what:
+        return
+    if "iban" in changed or "qr_message" in changed:
+        security.event(con, "iban", uid)
+    if set(changed) - {"iban", "qr_message"}:
+        security.event(con, "personal", uid)
+    con.commit()
+    security.notify(con, uid, "\n".join(what))
 
 
 def settings_render(s):
@@ -1074,7 +1138,8 @@ def settings_render(s):
         "SELECT id, name, created, last_used FROM passkeys WHERE user_id=? ORDER BY created", (session["uid"],)).fetchall()
     # Coordonnées encore celles d'exemple : les factures et la QR-facture seraient fausses
     unset = [k for k in ("name", "street", "zip", "city", "iban") if s.get(k) == DEFAULT_SETTINGS[k]]
-    return render_template("settings.html", s=s, years=yrs, can_import=empty, passkeys=pks, unset=unset)
+    sessions = [] if security.LOCAL else account.open_sessions(auth_db(), session["uid"])
+    return render_template("settings.html", s=s, years=yrs, can_import=empty, passkeys=pks, unset=unset, sessions=sessions)
 
 
 @app.route("/reglages/import-clubdesk", methods=["POST"])
@@ -1106,7 +1171,8 @@ def profile_new():
     except ValueError as e:
         flash(str(e))
         return redirect(url_for("login"))
-    security.open_profile(uid)
+    security.start_session(auth_db(), uid)
+    auth_db().commit()
     flash(f"Profil « {name} » créé. Commence par tes coordonnées.")
     return redirect(url_for("settings_page"))
 
@@ -1123,7 +1189,7 @@ def _valid_invite(con, token):
 
 @app.route("/invite/<token>", methods=["GET", "POST"])
 def invite(token):
-    """Lien à usage unique créé par « manage.py invite ». 1) nom + mot de passe, 2) vérification du 2FA,
+    """Lien à usage unique créé dans /admin ou par « manage.py invite ». 1) nom + mot de passe, 2) vérification du 2FA,
     3) le compte n'est créé qu'une fois le code 2FA validé, puis les codes de secours s'affichent une fois."""
     con = auth_db()
     ip = request.remote_addr or "?"
@@ -1141,20 +1207,21 @@ def invite(token):
     if step == "account":
         name = f.get("username", "").strip()[:80]
         pw, pw2 = f.get("password", "")[:200], f.get("password2", "")[:200]
+        email = f.get("email", "").strip()[:254]
         error = None
-        if not USERNAME_RE.match(name):
+        if not mailer.EMAIL_RE.match(email):
+            error = "Adresse e-mail invalide."
+        elif not USERNAME_RE.match(name):
             error = "Nom d'utilisateur : 3 à 40 caractères (lettres, chiffres, . _ -)."
         elif con.execute("SELECT 1 FROM users WHERE username=?", (name,)).fetchone():
             error = "Ce nom d'utilisateur est déjà pris."
-        elif len(pw) < 12:
-            error = "Mot de passe : 12 caractères minimum."
-        elif pw != pw2:
-            error = "Les mots de passe diffèrent."
+        else:
+            error = account.password_problem(pw, pw2)
         if error:
-            return render_template("invite.html", step="account", error=error, username=name), 400
+            return render_template("invite.html", step="account", error=error, username=name, email=email), 400
         secret = pyotp.random_base32()
-        con.execute("UPDATE invites SET p_username=?, p_pw_hash=?, p_secret=? WHERE token_hash=?",
-                    (name, generate_password_hash(pw), secret, inv["token_hash"]))
+        con.execute("UPDATE invites SET p_username=?, p_pw_hash=?, p_secret=?, p_email=? WHERE token_hash=?",
+                    (name, generate_password_hash(pw), secret, email, inv["token_hash"]))
         con.commit()
         inv = _valid_invite(con, token)
         step = "show2fa"
@@ -1171,9 +1238,9 @@ def invite(token):
             _, plain, hashed = security.new_user_secrets()
             try:
                 create_account(con, inv["p_username"], inv["p_pw_hash"], inv["p_secret"], hashed, inv["token_hash"],
-                               used_step=step_ok)
+                               used_step=step_ok, email=inv["p_email"])
             except ValueError as e:
-                return render_template("invite.html", step="account", error=str(e)), 400
+                return render_template("invite.html", step="account", error=str(e), email=inv["p_email"]), 400
             security.log.info("Compte créé par invitation ip=%s user=%r", ip, inv["p_username"])
             return render_template("invite.html", step="done", username=inv["p_username"], codes=plain)
     else:
@@ -1186,7 +1253,7 @@ def invite(token):
         qr = Markup(segno.make(uri, error="m").svg_inline(border=4, omitsize=True, dark="#000", light="#fff"))
         return render_template("invite.html", step="2fa", qr=qr, secret=inv["p_secret"],
                                username=inv["p_username"], error=error)
-    return render_template("invite.html", step="account", error=None, username="")
+    return render_template("invite.html", step="account", error=None, username="", email=inv["email"] or "")
 
 
 init_db()

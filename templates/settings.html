@@ -18,6 +18,8 @@
   <input name="qr_message" maxlength="140" value="{{ s.qr_message }}" placeholder="ex. référence Revolut">
   <p class="muted">Si rempli, c'est le seul message de la QR-facture, repris tel quel (utile pour un compte
     Revolut, qui exige une référence exacte). Vide : n° de facture et motif (140 caractères max.).</p>
+  <p class="muted">Un changement vaut pour les prochaines factures et les brouillons : les factures déjà émises gardent
+    l'IBAN et les coordonnées de leur émission.{% if not local %} Il se confirme avec ta passkey ou ton code 2FA.{% endif %}</p>
   <h3>Factures et devis</h3>
   <div class="row">
     <div><label>Préfixe des factures</label><input name="prefix_invoice" maxlength="12" value="{{ s.prefix_invoice }}" placeholder="ex. 2026-"></div>
@@ -69,6 +71,32 @@
 
 {% if not local %}
 <div class="card">
+  <h3>Sécurité du compte</h3>
+  <form method="post" action="{{ url_for('account_email') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="alert_email">E-mail d'alerte</label>
+    <div class="row">
+      <input id="alert_email" name="alert_email" type="email" required maxlength="254" style="flex:3" value="{{ g.sess.email or '' }}">
+      <button class="light" style="flex:0 0 auto; min-width:0">Enregistrer</button>
+    </div>
+    <p class="muted">Prévenu à chaque changement d'IBAN, de coordonnées, de mot de passe ou de passkey. Il n'apparaît pas sur tes factures.</p>
+  </form>
+  <p><a class="btn light" href="{{ url_for('account_password') }}">Changer le mot de passe</a></p>
+  <label>Sessions ouvertes</label>
+  <table>
+    {% for x in sessions %}
+    <tr><td>{{ x.ua|device }}{% if x.token_hash == g.sess.token_hash %} <span class="badge payee">cet appareil</span>{% endif %}</td>
+        <td class="muted">{{ x.ip }}</td><td class="muted">active le {{ x.last|tsh }}</td></tr>
+    {% endfor %}
+  </table>
+  {% if sessions|length > 1 %}
+  <form method="post" action="{{ url_for('account_sessions') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <p><button class="light">Fermer les autres sessions</button></p></form>{% endif %}
+  <p class="muted">Les connexions (date, adresse IP, appareil) sont gardées 90 jours et visibles par l'administrateur du site,
+    pour la sécurité. Il ne voit pas ta comptabilité dans son espace.</p>
+</div>
+
+<div class="card">
   <h3>Passkeys</h3>
   <p class="muted">Connexion en un clic (Bitwarden, iCloud, Google, clé USB…), sans mot de passe ni code 2FA.
      Le mot de passe et le code restent utilisables en secours.</p>
@@ -79,16 +107,17 @@
         <td class="muted">ajoutée le {{ p.created|ts }}{% if p.last_used %} · utilisée le {{ p.last_used|ts }}{% endif %}</td>
         <td><form method="post" action="{{ url_for('passkey_delete', pid=p.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button class="small light" data-confirm="Supprimer la passkey « {{ p.name }} » ?">Supprimer</button></form></td></tr>
+          <button class="small light">Supprimer</button></form></td></tr>
     {% endfor %}
   </table>
   {% endif %}
   <p class="muted" id="pk-unsupported">Ce navigateur ne gère pas les passkeys.</p>
-  <form id="pk-add" hidden>
+  <form id="pk-add" hidden {{ 'data-has-passkey' if passkeys }}>
     <div class="row">
       <div style="flex:2"><label>Nom (ex. Bitwarden, iPhone)</label><input name="name" maxlength="60" value="Bitwarden"></div>
-      <div><label>Code 2FA actuel</label><input name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="20"></div>
+      {% if not passkeys %}<div><label>Code 2FA actuel</label><input name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="20"></div>{% endif %}
     </div>
+    {% if passkeys %}<p class="muted">Tu confirmeras d'abord avec une passkey existante.</p>{% endif %}
     <div class="flash" id="pk-add-msg" hidden></div>
     <p><button>Ajouter une passkey</button></p>
   </form>

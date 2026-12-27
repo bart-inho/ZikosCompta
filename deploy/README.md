@@ -20,7 +20,26 @@ Il te faut : un Raspberry Pi (ou tout Debian), un nom de domaine géré chez Clo
    ```
 
    Aussi : `invite` (lien d'inscription à usage unique), `list`, `reset <nom>`, `delete <nom>`.
-7. **Sauvegarde** : sur ton ordinateur, `age-keygen -pq=false -o ~/zikos.age.key` (la clé privée reste hors du Pi),
+7. **Espace admin** (`https://ton-domaine.ch/admin`) : crée un compte administrateur, séparé de ton compte de compta.
+
+   ```bash
+   cd /opt/zikos && sudo -u zikosapp env ZIKOS_HOME=/var/lib/zikos venv/bin/python manage.py admin <nom>
+   ```
+
+   Il liste les comptes, les sessions et les connexions (90 jours), invite, déconnecte, bloque et demande un nouveau
+   mot de passe. Il ne montre aucune donnée comptable.
+8. **E-mails** (alertes de sécurité, invitations) : crée `/etc/zikos.env`, puis `sudo chmod 600 /etc/zikos.env`.
+
+   ```
+   ZIKOS_SMTP_HOST=mail.infomaniak.com
+   ZIKOS_SMTP_PORT=465
+   ZIKOS_SMTP_USER=noreply@ton-domaine.ch
+   ZIKOS_SMTP_PASSWORD=...
+   ```
+
+   Test : `sudo bash -c 'set -a; . /etc/zikos.env; set +a; cd /opt/zikos && ZIKOS_HOME=/var/lib/zikos setpriv --reuid=zikosapp --regid=zikosapp --clear-groups venv/bin/python manage.py test-mail toi@exemple.ch'`,
+   puis `sudo systemctl restart zikos`. Sans ce fichier, l'app marche mais n'envoie aucune alerte.
+9. **Sauvegarde** : sur ton ordinateur, `age-keygen -pq=false -o ~/zikos.age.key` (la clé privée reste hors du Pi),
    puis copie la ligne `public key` dans `/etc/zikos-backup.pub` sur le Pi. Test : `sudo /etc/cron.daily/zikos-backup`.
    Copie hors du Pi (facultatif) : un remote rclone nommé `kdrive` (`sudo rclone config`, WebDAV ou autre). kDrive garde alors 30 jours de sauvegardes, le Pi seulement 3 (30 sans kDrive).
 
@@ -29,6 +48,10 @@ Il te faut : un Raspberry Pi (ou tout Debian), un nom de domaine géré chez Clo
 ```bash
 git -C /opt/zikos pull && sudo /opt/zikos/venv/bin/pip install -q -r /opt/zikos/requirements.txt && sudo install -m 755 /opt/zikos/deploy/zikos-backup /etc/cron.daily/zikos-backup && sudo systemctl restart zikos
 ```
+
+Installation faite avant l'espace admin : ajoute la ligne `EnvironmentFile=-/etc/zikos.env` sous `Environment=` dans
+`/etc/systemd/system/zikos.service`, puis `sudo systemctl daemon-reload`. À la première mise à jour, chacun doit se
+reconnecter une fois et saisir son e-mail d'alerte dans Réglages.
 
 Installation faite avant l'argument de domaine : ajoute `ZIKOS_URL=https://ton-domaine.ch` à la ligne `Environment=`
 de `/etc/systemd/system/zikos.service`, puis `sudo systemctl daemon-reload && sudo systemctl restart zikos`.

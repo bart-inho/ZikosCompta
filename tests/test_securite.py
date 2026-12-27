@@ -1,0 +1,216 @@
+"""Sécurité du mode en ligne : sessions révocables, confirmations, IBAN figé, alertes, limites d'échecs, /admin.
+Lancer depuis la racine du dépôt : python tests/test_securite.py   (base temporaire, aucun e-mail envoyé)"""
+import os
+import re
+import sqlite3
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.environ["ZIKOS_HOME"] = tempfile.mkdtemp()
+os.environ["ZIKOS_SMTP_HOST"] = "smtp.invalid"
+for k in ("ZIKOS_LOCAL", "ZIKOS_PROD", "ZIKOS_PROXIES", "ZIKOS_URL"):
+    os.environ.pop(k, None)
+import app as A  # noqa: E402
+import mailer  # noqa: E402
+import pyotp  # noqa: E402
+import security as S  # noqa: E402
+from werkzeug.security import generate_password_hash  # noqa: E402
+
+mails = []
+mailer.send_later = lambda to, subject, body, on_failure: mails.append((to, subject, body))
+S.GLOBAL_RATE = (10**6, 60)
+PW, NEW_PW = "mot-de-passe-test", "un-autre-mot-de-passe"
+OLD, NEW = "CH93 0076 2011 6238 5295 7", "CH56 0483 5012 3456 7800 9"
+FIREFOX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+
+con = sqlite3.connect(A.AUTH_DB, isolation_level=None)
+con.row_factory = sqlite3.Row
+SECRET = {}
+
+
+def check(cond, what):
+    cond or sys.exit(f"ÉCHEC : {what}")
+
+
+def one(sql, *args):
+    return con.execute(sql, args).fetchone()[0]
+
+
+def account(name, role="user"):
+    SECRET[name], plain, hashed = S.new_user_secrets()
+    if role == "user":
+        with A.app.test_request_context():
+            uid = A.create_account(A.auth_db(), name, generate_password_hash(PW), SECRET[name], hashed, email=f"{name}@exemple.ch")
+    else:
+        uid = con.execute("INSERT INTO users (username, pw_hash, totp_secret, recovery, role) VALUES (?,?,?,?,?)",
+                          (name, generate_password_hash(PW), SECRET[name], hashed, role)).lastrowid
+    return uid, plain
+
+
+def code(name):
+    con.execute("UPDATE users SET last_totp_step=0 WHERE username=?", (name,))  # un code ne sert qu'une fois
+    return pyotp.TOTP(SECRET[name]).now()
+
+
+class Browser:
+    def __init__(self, ip="203.0.113.1", ua=FIREFOX):
+        self.c = A.app.test_client()
+        self.env = {"REMOTE_ADDR": ip, "HTTP_USER_AGENT": ua}
+
+    def get(self, url):
+        return self.c.get(url, environ_overrides=self.env)
+
+    def post(self, url, **data):
+        with self.c.session_transaction() as s:
+            s.setdefault("csrf", "jeton")
+            data["csrf_token"] = s["csrf"]
+        return self.c.post(url, data=data, environ_overrides=self.env)
+
+    def login(self, name, pw=PW, url="/login"):
+        return self.post(url, username=name, password=pw, code=code(name))
+
+    def inside(self, url="/reglages"):
+        return self.get(url).status_code == 200
+
+
+uid, recovery = account("zoe")
+account("max")
+account("chef", "admin")
+b, other = Browser(), Browser("203.0.113.2")
+check(b.login("zoe").status_code == 302 and b.inside(), "connexion")
+other.login("zoe")
+
+# --- une session copiée ne survit pas à la déconnexion
+stolen = Browser()
+stolen.c.set_cookie("zikos", b.c.get_cookie("zikos").value)
+check(stolen.inside(), "cookie copié valable tant que la session est ouverte")
+b.post("/logout")
+check(not stolen.inside(), "cookie copié refusé après déconnexion")
+check(other.inside(), "l'autre session reste ouverte")
+b.login("zoe")
+
+# --- coordonnées et IBAN : confirmation, code à usage unique, alerte
+check(b.post("/reglages", payment_days="20").status_code == 302 and not mails, "réglage ordinaire : ni confirmation ni alerte")
+r = b.post("/reglages", iban=OLD, name="Zoé")
+db = sqlite3.connect(A.user_db_path(uid), isolation_level=None)
+db.row_factory = sqlite3.Row
+setting = lambda k: db.execute("SELECT value FROM settings WHERE key=?", (k,)).fetchone()[0]  # noqa: E731
+check(r.status_code == 200 and OLD in r.text and setting("iban") != OLD, "IBAN : page de confirmation, rien d'enregistré")
+check(b.post("/reglages", iban=OLD, confirm_code="000000").status_code == 200 and setting("iban") != OLD, "mauvais code refusé")
+c = code("zoe")
+check(b.post("/reglages", iban=OLD, name="Zoé", confirm_code=c).status_code == 302 and setting("iban") == OLD, "bon code accepté")
+b.post("/reglages", iban=NEW, confirm_code=c)
+check(setting("iban") == OLD, "le même code ne sert pas deux fois")
+check(len(mails) == 1 and mails[0][0] == "zoe@exemple.ch" and OLD not in mails[0][2] and "5295 7" in mails[0][2], "alerte, IBAN masqué")
+
+# --- nouvel IBAN : seulement les prochaines factures
+for i, (number, status) in enumerate([("1", "envoyee"), ("2", "payee"), (None, "brouillon")], 1):
+    db.execute("INSERT INTO documents (id, kind, number, title, doc_date, status) VALUES (?,'facture',?,'x','2026-01-01',?)", (i, number, status))
+    db.execute("INSERT INTO lines (doc_id, pos, description, qty, unit_price) VALUES (?,1,'x',1,100)", (i,))
+b.post("/reglages", iban=NEW, street="Rue Neuve", confirm_code=code("zoe"))
+check(setting("iban") == NEW, "IBAN changé")
+for i in (1, 2):
+    page = b.get(f"/doc/{i}/print").text
+    check(OLD in page and NEW not in page and "Rue Neuve" not in page, f"facture émise {i} : ancien IBAN et ancienne adresse")
+    check(b.get(f"/doc/{i}/pdf").status_code == 200, "PDF")
+b.post("/doc/3/action", action="emettre")
+check(NEW in b.get("/doc/3/print").text, "facture émise après le changement : nouvel IBAN")
+b.post("/reglages", iban=OLD, confirm_code=code("zoe"))
+check(NEW in b.get("/doc/3/print").text and OLD in b.get("/doc/1/print").text, "deuxième changement : chacune garde le sien")
+
+# --- avec une passkey, le code 2FA ne suffit plus ; un code de secours oui
+con.execute("INSERT INTO passkeys (user_id, cred_id, public_key, name) VALUES (?, x'01', x'01', 'test')", (uid,))
+b.post("/reglages", iban=NEW, confirm_code=code("zoe"))
+check(setting("iban") == OLD, "code 2FA refusé quand le compte a une passkey")
+b.post("/passkeys/1/delete")
+check(one("SELECT COUNT(*) FROM passkeys") == 1, "supprimer une passkey demande une confirmation")
+b.post("/passkeys/1/delete", confirm_code=recovery[0])
+check(one("SELECT COUNT(*) FROM passkeys") == 0, "code de secours accepté")
+b.post("/passkeys/1/delete", confirm_code=recovery[0])
+con.execute("DELETE FROM login_attempts")
+
+# --- e-mail d'alerte : l'ancienne et la nouvelle adresse sont prévenues
+mails.clear()
+b.post("/compte/email", alert_email="neuf@exemple.ch")
+check(not mails, "e-mail : confirmation d'abord")
+b.post("/compte/email", alert_email="neuf@exemple.ch", confirm_code=code("zoe"))
+check([m[0] for m in mails] == ["zoe@exemple.ch", "neuf@exemple.ch"], "ancienne et nouvelle adresses prévenues")
+
+# --- mot de passe : ancien + code, puis fermeture des autres sessions
+fields = dict(password=NEW_PW, password2=NEW_PW)
+check(b.post("/compte/mot-de-passe", current="faux", confirm_code=code("zoe"), **fields).status_code == 400, "ancien mot de passe exigé")
+check(b.post("/compte/mot-de-passe", current=PW, **fields).status_code == 400, "code exigé")
+check(other.inside(), "autre session encore ouverte")
+check(b.post("/compte/mot-de-passe", current=PW, confirm_code=code("zoe"), **fields).status_code == 302, "mot de passe changé")
+check(b.inside() and not other.inside(), "autres sessions fermées, pas la sienne")
+con.execute("DELETE FROM login_attempts")
+
+# --- /admin : cloisonné dans les deux sens
+adm = Browser("198.51.100.1")
+check(b.get("/admin").location.startswith("/admin/login"), "un compte normal n'entre pas dans /admin")
+check(adm.login("zoe", NEW_PW, "/admin/login").status_code == 200, "ni ne s'y connecte")
+check(adm.login("chef").status_code == 200, "l'administrateur ne se connecte pas à la compta")
+check(adm.login("chef", url="/admin/login").status_code == 302 and adm.inside("/admin"), "connexion admin")
+check(not adm.inside("/"), "session admin : pas d'accès à la compta")
+for url in ("/admin", f"/admin/comptes/{uid}"):
+    page = adm.get(url).text
+    check("Firefox 128 · Windows" in page and "203.0.113.1" in page, f"appareil et IP dans {url}")
+    check(OLD not in page and NEW not in page, "aucun IBAN dans /admin")
+chef = one("SELECT id FROM users WHERE username='chef'")
+check(adm.get(f"/admin/comptes/{chef}").status_code == 404, "un administrateur ne se gère pas depuis le web")
+check(b.post(f"/admin/comptes/{uid}/action", action="block").status_code == 302 and b.inside(), "action admin refusée à un compte normal")
+
+act = lambda a: adm.post(f"/admin/comptes/{uid}/action", action=a)  # noqa: E731
+act("kick")
+check(not b.inside(), "déconnecté par l'administrateur")
+b.login("zoe", NEW_PW)
+act("block")
+check(not b.inside() and b.login("zoe", NEW_PW).status_code == 200, "compte bloqué : session fermée et connexion refusée")
+act("unblock")
+con.execute("DELETE FROM login_attempts")
+
+# --- demande de nouveau mot de passe
+b.login("zoe", NEW_PW)
+mails.clear()
+act("reset")
+link = re.search(r"/nouveau-mot-de-passe/[\w-]+", mails[0][2])[0]
+check(link in adm.get(f"/admin/comptes/{uid}").text and link not in adm.get(f"/admin/comptes/{uid}").text, "lien affiché une seule fois")
+check(b.get("/clients").location == "/compte/mot-de-passe", "changement exigé avant de continuer")
+v = Browser("192.0.2.9")
+check(v.post(link, password=PW, password2=PW, code="000000").status_code == 400, "le lien seul ne suffit pas")
+check("Mot de passe changé" in v.post(link, password=PW, password2=PW, code=code("zoe")).text, "réinitialisation avec 2FA")
+check(v.get(link).status_code == 404 and not b.inside(), "lien à usage unique, sessions fermées")
+check(b.login("zoe").status_code == 302 and b.inside("/clients"), "connexion avec le nouveau mot de passe")
+
+# --- invitation depuis /admin
+adm.post("/admin/invitations", email="lea@exemple.ch", hours="24")
+link = re.search(r"/invite/[\w-]+", adm.get("/admin").text)[0]
+v = Browser("192.0.2.10")
+check("lea@exemple.ch" in v.get(link).text, "e-mail prérempli")
+r = v.post(link, step="account", username="lea", email="lea@exemple.ch", password=PW, password2=PW)
+secret = re.search(r"<code>(\w+)</code>", r.text)[1]
+check("Codes de secours" in v.post(link, step="2fa", code=pyotp.TOTP(secret).now()).text, "compte créé")
+check(one("SELECT email FROM users WHERE username='lea'") == "lea@exemple.ch" and v.get(link).status_code == 404, "e-mail gardé, lien consommé")
+
+# --- échecs : un compte attaqué ne bloque ni les autres, ni son titulaire depuis une adresse connue
+con.execute("DELETE FROM login_attempts")
+for i in range(5):
+    for n in range(4):
+        Browser(f"2001:db8:{i}::{n}").post("/login", username="zoe", password="x", code="1")
+check(Browser("192.0.2.50").login("zoe").status_code == 429, "compte attaqué : adresse inconnue refusée")
+check(Browser().login("zoe").status_code == 302, "titulaire accepté depuis son adresse habituelle")
+check(Browser("192.0.2.51").login("max").status_code == 302, "les autres comptes ne sont pas touchés")
+for n in range(5):
+    Browser(f"2001:db8:9::{n}").post("/login", username="x", password="x", code="1")
+check(Browser("2001:db8:9::99").login("max").status_code == 429, "IPv6 : limite par réseau /64")
+
+# --- expiration côté serveur et durée de conservation
+con.execute("UPDATE sessions SET last=?", (int(time.time()) - S.IDLE_TIMEOUT - 1,))
+check(not b.inside(), "session inactive expirée")
+con.execute("INSERT INTO events (ts, kind) VALUES (?, 'login')", (int(time.time()) - S.EVENTS_KEEP - 1,))
+b.login("zoe")
+check(one("SELECT MIN(ts) FROM events") > time.time() - S.EVENTS_KEEP, "journal purgé après 90 jours")
+print("OK : sécurité du mode en ligne vérifiée")

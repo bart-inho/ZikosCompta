@@ -46,6 +46,8 @@ After=network-online.target
 User=$SVC
 WorkingDirectory=$APP
 Environment=ZIKOS_HOME=$DATA ZIKOS_PROD=1 ZIKOS_PROXIES=1 ZIKOS_URL=https://$DOMAIN
+# Envoi d'e-mails (ZIKOS_SMTP_*), facultatif : lisible par root seulement, voir deploy/README.md
+EnvironmentFile=-/etc/zikos.env
 # 1 seul worker : la limitation de débit est en mémoire
 ExecStart=$APP/venv/bin/gunicorn -w 1 --threads 4 -b 127.0.0.1:8000 app:app
 Restart=always

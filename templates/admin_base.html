@@ -1,0 +1,34 @@
+{%- macro events_table(events, with_user=True) -%}
+<table>
+  <tr><th>Date</th>{% if with_user %}<th>Compte</th>{% endif %}<th>Événement</th><th>Appareil</th><th>Type</th><th>Adresse IP</th></tr>
+  {% for e in events %}
+  <tr><td>{{ e.ts|tsh }}</td>
+    {% if with_user %}<td>{% if e.username and e.role == 'user' %}<a href="{{ url_for('admin_user', uid=e.user_id) }}">{{ e.username }}</a>{% else %}{{ e.username or '—' }}{% endif %}</td>{% endif %}
+    <td class="{{ 'late' if e.kind in ('login_failed', 'confirm_failed', 'mail_failed') }}">{{ EVENT_LABELS.get(e.kind, e.kind) }}{% if e.detail %} <span class="muted">{{ e.detail }}</span>{% endif %}</td>
+    <td>{{ e.ua|device if e.ua else '—' }}</td><td>{{ e.ua|device_type if e.ua else '—' }}</td><td>{{ e.ip or '—' }}</td></tr>
+  {% else %}<tr><td class="muted">Rien pour l'instant.</td></tr>{% endfor %}
+</table>
+{%- endmacro -%}
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<title>Administration – ZikosCompta</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body>
+<header class="adminbar"><a href="{{ url_for('admin_home') }}">🛠 ZikosCompta · administration</a><span class="spacer"></span>
+  <span>{{ g.sess.username }}</span>
+  <form method="post" action="{{ url_for('admin_logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="small">Déconnexion</button></form>
+</header>
+<main class="wide">
+  {% for m in get_flashed_messages() %}<div class="flash" role="status">{{ m }}</div>{% endfor %}
+  {% if not mail %}<div class="flash" role="status">L'envoi d'e-mails n'est pas configuré (ZIKOS_SMTP_HOST) : aucune alerte de sécurité ne part.</div>{% endif %}
+  {% if link %}<div class="card"><label for="link">Lien à usage unique, affiché une seule fois</label>
+    <input id="link" readonly value="{{ link }}"></div>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+</body></html>

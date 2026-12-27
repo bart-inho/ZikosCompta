@@ -1,0 +1,27 @@
+{% extends "admin_base.html" %}
+{% from "admin_base.html" import events_table with context %}
+{% block content %}
+{% macro act(a, label, cls, confirm='') %}<form method="post" action="{{ url_for('admin_user_action', uid=u.id) }}" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="action" value="{{ a }}"><button class="{{ cls }}" {% if confirm %}data-confirm="{{ confirm }}"{% endif %}>{{ label }}</button></form>{% endmacro %}
+<p><a href="{{ url_for('admin_home') }}">← Vue d'ensemble</a></p>
+<h1>{{ u.username }} {% if u.disabled %}<span class="badge annulee">bloqué</span>{% elif u.must_change %}<span class="badge">mot de passe à changer</span>{% endif %}</h1>
+<p class="muted">E-mail d'alerte : {{ u.email or 'aucun' }} · compte créé le {{ u.created|ts or '—' }}</p>
+<div class="actions">
+  {{ act('kick', 'Déconnecter partout', 'light') }}
+  {% if u.disabled %}{{ act('unblock', 'Débloquer', 'ok') }}
+  {% else %}
+  {{ act('reset', 'Demander un nouveau mot de passe', 'light', 'Obliger ' ~ u.username ~ ' à changer de mot de passe ?') }}
+  {{ act('block', 'Bloquer le compte', 'danger', 'Bloquer ' ~ u.username ~ ' ? Ses données sont conservées.') }}{% endif %}
+</div>
+
+<h2>Sessions ouvertes</h2>
+<table>
+  <tr><th>Appareil</th><th>Type</th><th>Adresse IP</th><th>Connexion</th><th>Ouverte</th><th>Dernière activité</th></tr>
+  {% for s in sessions %}
+  <tr><td title="{{ s.ua }}">{{ s.ua|device }}</td><td>{{ s.ua|device_type }}</td><td>{{ s.ip }}</td><td>{{ s.method }}</td><td>{{ s.created|tsh }}</td><td>{{ s.last|tsh }}</td></tr>
+  {% else %}<tr><td class="muted">Aucune.</td></tr>{% endfor %}
+</table>
+
+<h2>Journal</h2>
+{{ events_table(events, with_user=False) }}
+{% endblock %}

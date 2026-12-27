@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Confirmer – ZikosCompta{% endblock %}
+{% block content %}
+<h1>Confirmer le changement</h1>
+{% if error %}<div class="flash" role="alert">{{ error }}</div>{% endif %}
+<form method="post" action="{{ action }}" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% for k, v in fields %}<input type="hidden" name="{{ k }}" value="{{ v }}">
+  {% endfor %}
+  <table class="diff">
+    <tr><th>Donnée</th><th>Avant</th><th>Après</th></tr>
+    {% for label, old, new in changes %}<tr><td>{{ label }}</td><td class="muted">{{ old or '—' }}</td><td><b>{{ new or '—' }}</b></td></tr>{% endfor %}
+  </table>
+  <p class="muted">Rien n'est encore enregistré.</p>
+  {% include "_confirm.html" %}
+  <p><a href="{{ url_for('settings_page') }}">Annuler</a></p>
+</form>
+{% endblock %}

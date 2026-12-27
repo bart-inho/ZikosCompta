@@ -7,12 +7,18 @@ Variables d'environnement :
   ZIKOS_PROXIES=n   nombre de proxys de confiance devant l'app (nginx = 1)
   ZIKOS_LOCAL=1     logiciel sur l'ordinateur (zikos.py) : profils sans mot de passe ni 2FA,
                     pas d'invitations ni de passkeys, pas de déconnexion automatique
+  ZIKOS_SMTP_*      envoi des alertes de sécurité par e-mail (voir mailer.py)
+
+Sessions : le cookie ne contient qu'un jeton ; la table `sessions` dit s'il est encore valable. On peut donc
+fermer une session à distance (déconnexion, changement de mot de passe, blocage par l'administrateur).
 """
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -21,20 +27,24 @@ from datetime import datetime
 from logging.handlers import RotatingFileHandler
 
 import pyotp
-from flask import (abort, current_app, g, jsonify, redirect, render_template, request,
+from flask import (abort, flash, g, has_request_context, redirect, render_template, request,
                    session, url_for)
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
+import mailer
+
 PROD = os.environ.get("ZIKOS_PROD") == "1"
 LOCAL = os.environ.get("ZIKOS_LOCAL") == "1" and not PROD
 IDLE_TIMEOUT = 30 * 60          # déconnexion après 30 min d'inactivité
 ABSOLUTE_TIMEOUT = 12 * 3600    # et au plus 12 h de session
+ADMIN_IDLE_TIMEOUT = 15 * 60    # espace admin : 15 min d'inactivité
 MAX_UPLOAD = 10 * 1024 * 1024   # 10 Mo
 LOGIN_FAIL_IP = (5, 15 * 60)    # 5 échecs / 15 min / IP
-LOGIN_FAIL_ALL = (20, 3600)     # 20 échecs / h au total (toutes IP)
+LOGIN_FAIL_USER = (20, 3600)    # 20 échecs / h / compte (toutes IP) : jamais de blocage de tout le site
+EVENTS_KEEP = 90 * 86400        # journal des connexions (IP, appareil) : 90 jours
 GLOBAL_RATE = (240, 60)         # 240 requêtes / min / IP
 DUMMY_HASH = generate_password_hash("dummy-password-for-timing")
 
@@ -43,6 +53,17 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, pw_hash TEXT NOT NULL,
   totp_secret TEXT NOT NULL, last_totp_step INTEGER DEFAULT 0, recovery TEXT DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS login_attempts (ts INTEGER NOT NULL, ip TEXT NOT NULL);
+-- Sessions ouvertes (seul le hash du jeton est stocké) ; challenge : défi passkey d'une confirmation en cours
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created INTEGER NOT NULL, last INTEGER NOT NULL,
+  ip TEXT, ua TEXT, method TEXT, challenge TEXT, challenge_ts INTEGER);
+-- Journal affiché dans /admin : connexions et changements sensibles (jamais les valeurs), gardé EVENTS_KEEP
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, user_id INTEGER, kind TEXT NOT NULL, ip TEXT, ua TEXT, detail TEXT);
+CREATE INDEX IF NOT EXISTS events_user ON events (user_id, ts);
+-- Liens « nouveau mot de passe » envoyés par l'administrateur (usage unique, hash seulement)
+CREATE TABLE IF NOT EXISTS resets (
+  token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires INTEGER NOT NULL, used_at INTEGER);
 -- Invitations à usage unique (seul le hash du jeton est stocké) ; p_* = compte en cours de création
 CREATE TABLE IF NOT EXISTS invites (
   token_hash TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL,
@@ -53,12 +74,40 @@ CREATE TABLE IF NOT EXISTS passkeys (
   sign_count INTEGER NOT NULL DEFAULT 0, name TEXT, created INTEGER, last_used INTEGER);
 """
 
+# Colonnes ajoutées après coup (bases existantes). role « admin » : compte de /admin, sans comptabilité ;
+# email : adresse des alertes ; must_change : nouveau mot de passe exigé avant de continuer
+ADDED_COLUMNS = {
+    "users": {"role": "TEXT NOT NULL DEFAULT 'user'", "email": "TEXT", "created": "INTEGER",
+              "disabled": "INTEGER NOT NULL DEFAULT 0", "must_change": "INTEGER NOT NULL DEFAULT 0"},
+    "login_attempts": {"username": "TEXT"},
+    "invites": {"email": "TEXT", "p_email": "TEXT"},
+}
+
+EVENT_LABELS = {
+    "login": "Connexion", "login_passkey": "Connexion par passkey", "login_failed": "Échec de connexion",
+    "logout": "Déconnexion", "kicked": "Déconnecté par l'administrateur", "sessions_closed": "Autres sessions fermées",
+    "account_created": "Compte créé", "password": "Mot de passe modifié", "password_reset": "Mot de passe réinitialisé",
+    "reset_requested": "Nouveau mot de passe demandé", "email": "E-mail d'alerte modifié",
+    "iban": "IBAN ou données de paiement modifiés", "personal": "Données personnelles modifiées",
+    "passkey_added": "Passkey ajoutée", "passkey_deleted": "Passkey supprimée",
+    "recovery": "Code de secours utilisé", "confirm_failed": "Confirmation refusée",
+    "blocked": "Compte bloqué", "unblocked": "Compte débloqué",
+    "invited": "Invitation créée", "invite_revoked": "Invitation annulée",
+    "mail_failed": "E-mail non envoyé",
+}
+
 log = logging.getLogger("zikos.security")
+auth_path = None  # chemin d'auth.db, fixé par init_app (sert au fil d'envoi des e-mails)
 
 
 # ---------------------------------------------------------------- mise en place
 def ensure_schema(con):
     con.executescript(USERS_SCHEMA)
+    for table, cols in ADDED_COLUMNS.items():
+        have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+        for col, typ in cols.items():
+            if col not in have:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
 
 
 def load_secret_key(data_dir):
@@ -80,6 +129,8 @@ def load_secret_key(data_dir):
 
 def init_app(app, data_dir, get_db):
     """Branche toute la sécurité sur l'app Flask. get_db() renvoie la base des comptes (auth.db)."""
+    global auth_path
+    auth_path = os.path.join(data_dir, "auth.db")
     app.secret_key = load_secret_key(data_dir)
     app.config.update(
         MAX_CONTENT_LENGTH=MAX_UPLOAD,
@@ -103,6 +154,9 @@ def init_app(app, data_dir, get_db):
 
     app.jinja_env.globals["csrf_token"] = csrf_token
     app.jinja_env.globals["local"] = LOCAL
+    app.jinja_env.globals["EVENT_LABELS"] = EVENT_LABELS
+    app.jinja_env.filters["device"] = lambda ua: device(ua)[0]
+    app.jinja_env.filters["device_type"] = lambda ua: device(ua)[1]
     hits = defaultdict(deque)
 
     @app.before_request
@@ -110,7 +164,10 @@ def init_app(app, data_dir, get_db):
         ip = request.remote_addr or "?"
         # 1. débit global par IP
         now = time.time()
-        q = hits[ip]
+        if len(hits) > 10_000:  # la mémoire ne grandit pas avec le nombre d'adresses vues
+            for k in [k for k, v in hits.items() if not v or v[-1] < now - GLOBAL_RATE[1]]:
+                del hits[k]
+        q = hits[rate_key(ip)]
         while q and q[0] < now - GLOBAL_RATE[1]:
             q.popleft()
         q.append(now)
@@ -123,23 +180,45 @@ def init_app(app, data_dir, get_db):
                 log.warning("CSRF refusé ip=%s path=%s", ip, request.path)
                 abort(400, description="csrf")
         # 3. authentification
-        if LOCAL and (request.endpoint == "invite" or (request.endpoint or "").startswith("passkey")):
-            abort(404)  # en local : ni invitations ni passkeys
-        if LOCAL and request.endpoint == "profile_new":
+        ep = request.endpoint or ""
+        admin = ep.startswith("admin")
+        if LOCAL and (admin or ep in ONLINE_ONLY or ep.startswith("passkey")):
+            abort(404)  # en local : ni invitations, ni passkeys, ni espace admin
+        if LOCAL and ep == "profile_new":
             return
-        if request.endpoint in ("static", "login", "invite", "passkey_login_options", "passkey_login_verify"):
+        if ep in PUBLIC:
             return
-        if not session.get("uid"):
-            return redirect(url_for("login", next=request.full_path if request.method == "GET" else None))
-        t = int(now)
-        if not LOCAL and (t - session.get("last", 0) > IDLE_TIMEOUT or t - session.get("login_at", 0) > ABSOLUTE_TIMEOUT):
-            session.clear()
-            return redirect(url_for("login"))
-        # compte supprimé depuis la connexion : la session ne vaut plus rien
-        if not get_db().execute("SELECT 1 FROM users WHERE id=?", (session["uid"],)).fetchone():
-            session.clear()
-            return redirect(url_for("login"))
-        session["last"] = t
+        login_page = "admin_login" if admin else "login"
+        row = current_session("admin" if admin else "user")
+        if not row:
+            return redirect(url_for(login_page, next=request.full_path if request.method == "GET" else None))
+        if row["must_change"] and ep not in ("account_password", "confirm_options", "logout"):
+            flash("L'administrateur demande un nouveau mot de passe avant de continuer.")
+            return redirect(url_for("account_password"))
+
+    def current_session(role):
+        """Session valable de ce rôle (ligne de la base), sinon None et le cookie est nettoyé."""
+        con, token = get_db(), session.get(SESSION_KEYS[role])
+        row = token and con.execute(
+            """SELECT s.*, u.username, u.email, u.must_change FROM sessions s JOIN users u ON u.id=s.user_id
+               WHERE s.token_hash=? AND u.role=? AND u.disabled=0""", (_h(token), role)).fetchone()
+        now = int(time.time())
+        idle = ADMIN_IDLE_TIMEOUT if role == "admin" else IDLE_TIMEOUT
+        if row and not LOCAL and (now - row["last"] > idle or now - row["created"] > ABSOLUTE_TIMEOUT):
+            con.execute("DELETE FROM sessions WHERE token_hash=?", (row["token_hash"],))
+            con.commit()
+            row = None
+        if not row or (role == "user" and session.get("uid") != row["user_id"]):
+            session.pop(SESSION_KEYS[role], None)
+            if role == "user":
+                session.pop("uid", None)
+            return None
+        ip = request.remote_addr or "?"
+        if now - row["last"] > 30 or ip != row["ip"]:  # pas une écriture à chaque requête
+            con.execute("UPDATE sessions SET last=?, ip=? WHERE token_hash=?", (now, ip, row["token_hash"]))
+            con.commit()
+        g.sess = row
+        return row
 
     @app.after_request
     def headers(resp):
@@ -190,41 +269,149 @@ def init_app(app, data_dir, get_db):
                 return r
         error = None
         if request.method == "POST":
-            ip = request.remote_addr or "?"
             con = get_db()
-            if throttled(con, ip):
-                log.warning("Connexion bloquée (trop d'échecs) ip=%s", ip)
-                abort(429)
-            username = request.form.get("username", "").strip()[:80]
-            password = request.form.get("password", "")[:200]
-            code = request.form.get("code", "").strip().replace(" ", "")[:20]
-            user = con.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
-            pw_ok = check_password_hash(user["pw_hash"] if user else DUMMY_HASH, password) and user is not None
-            if pw_ok and check_second_factor(con, user, code):
-                session.clear()  # nouvelle session (anti fixation)
-                session.update(uid=user["id"], login_at=int(time.time()), last=int(time.time()))
-                con.execute("DELETE FROM login_attempts WHERE ip=?", (ip,))
-                con.commit()
-                log.info("Connexion réussie ip=%s", ip)
+            if password_login(con, "user"):
                 return redirect(safe_next(request.args.get("next")) or url_for("index"))
-            record_failure(con, ip)
-            log.warning("Échec de connexion ip=%s user=%r", ip, username[:40])
             error = "Identifiants ou code invalides."
         return render_template("login.html", error=error, username=request.form.get("username", "")[:80])
 
     @app.route("/logout", methods=["POST"])
     def logout():
-        session.clear()
+        con = get_db()
+        event(con, "logout", session["uid"])
+        end_session(con, "user")
+        con.commit()
         return redirect(url_for("login"))
+
+
+# ---------------------------------------------------------------- connexion et sessions
+PUBLIC = ("static", "login", "invite", "reset_password", "passkey_login_options", "passkey_login_verify", "admin_login")
+ONLINE_ONLY = ("invite", "reset_password", "confirm_options", "account_password", "account_email", "account_sessions")
+SESSION_KEYS = {"user": "sid", "admin": "asid"}  # deux connexions indépendantes dans le même navigateur
+
+
+def password_login(con, role):
+    """Mot de passe + 2FA du formulaire, pour un compte de ce rôle. True : session ouverte."""
+    ip = request.remote_addr or "?"
+    username = request.form.get("username", "").strip()[:80]
+    password = request.form.get("password", "")[:200]
+    code = request.form.get("code", "").strip().replace(" ", "")[:20]
+    if throttled(con, ip, username):
+        log.warning("Connexion bloquée (trop d'échecs) ip=%s", ip)
+        abort(429)
+    user = con.execute("SELECT * FROM users WHERE username=? AND role=? AND disabled=0", (username, role)).fetchone()
+    pw_ok = check_password_hash(user["pw_hash"] if user else DUMMY_HASH, password) and user is not None
+    if pw_ok and check_second_factor(con, user, code):
+        # Seulement ses propres échecs : se connecter à son compte n'efface pas ceux faits sur un autre
+        con.execute("DELETE FROM login_attempts WHERE ip=? AND username=?", (rate_key(ip), username))
+        start_session(con, user["id"], "mot de passe + 2FA", role)
+        event(con, "login", user["id"])
+        con.commit()
+        log.info("Connexion réussie ip=%s", ip)
+        return True
+    record_failure(con, ip, username)
+    # Nom inconnu : pas recopié dans le journal (c'est parfois un mot de passe tapé dans le mauvais champ)
+    known = con.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
+    event(con, "login_failed", known["id"] if known else None, "" if known else "nom inconnu")
+    con.commit()
+    log.warning("Échec de connexion ip=%s uid=%s", ip, known["id"] if known else None)
+    return False
+
+
+def start_session(con, uid, method="", role="user"):
+    """Nouvelle session (anti fixation) ; l'éventuelle session de l'autre rôle reste ouverte."""
+    end_session(con, role)
+    other = "admin" if role == "user" else "user"
+    keep = {k: session[k] for k in (SESSION_KEYS[other], *(("uid",) if other == "user" else ())) if k in session}
+    session.clear()
+    session.update(keep)
+    token, now = secrets.token_urlsafe(32), int(time.time())
+    con.execute("DELETE FROM sessions WHERE last<?", (now - (30 * 86400 if LOCAL else ABSOLUTE_TIMEOUT),))
+    con.execute("INSERT INTO sessions (token_hash, user_id, created, last, ip, ua, method) VALUES (?,?,?,?,?,?,?)",
+                (_h(token), uid, now, now, request.remote_addr or "?", request.user_agent.string[:300], method))
+    session[SESSION_KEYS[role]] = token
+    if role == "user":
+        session["uid"] = uid
+
+
+def end_session(con, role):
+    token = session.pop(SESSION_KEYS[role], None)
+    if role == "user":
+        session.pop("uid", None)
+    if token:
+        con.execute("DELETE FROM sessions WHERE token_hash=?", (_h(token),))
+
+
+def revoke_sessions(con, uid, keep=None):
+    """Ferme les sessions d'un compte (sauf keep, un token_hash). Renvoie leur nombre."""
+    return con.execute("DELETE FROM sessions WHERE user_id=? AND token_hash IS NOT ?", (uid, keep)).rowcount
+
+
+# ---------------------------------------------------------------- journal et alertes
+def event(con, kind, uid=None, detail=""):
+    """Ajoute une ligne au journal (sans commit)."""
+    if LOCAL:
+        return
+    now = int(time.time())
+    web = has_request_context()
+    con.execute("INSERT INTO events (ts, user_id, kind, ip, ua, detail) VALUES (?,?,?,?,?,?)",
+                (now, uid, kind, (request.remote_addr or "?") if web else "serveur",
+                 request.user_agent.string[:300] if web else "", detail[:200]))
+    con.execute("DELETE FROM events WHERE ts<?", (now - EVENTS_KEEP,))
+
+
+def notify(con, uid, what, to=None):
+    """Alerte de sécurité par e-mail au titulaire du compte. what : phrase(s) sans donnée confidentielle."""
+    user = con.execute("SELECT username, email FROM users WHERE id=?", (uid,)).fetchone()
+    to = to or (user and user["email"])
+    if LOCAL or not to:
+        return
+    lines = [f"Bonjour {user['username']},", "", what, "", f"Date : {time.strftime('%d.%m.%Y à %H:%M')}"]
+    if has_request_context():
+        lines += [f"Appareil : {device(request.user_agent.string)[0]}", f"Adresse IP : {request.remote_addr or '?'}"]
+    lines += ["", "Si c'est toi, il n'y a rien à faire.",
+              "Sinon, change tout de suite ton mot de passe dans Réglages (cela ferme toutes les autres sessions) "
+              "et préviens l'administrateur.", "", site_url()]
+    send_mail(uid, to, "ZikosCompta : changement sur ton compte", "\n".join(lines))
+
+
+def send_mail(uid, to, subject, body):
+    """Envoi en arrière-plan ; un échec définitif apparaît dans le journal de /admin."""
+    def failed(err):
+        log.error("E-mail non envoyé uid=%s : %s", uid, err)
+        con = sqlite3.connect(auth_path)
+        con.execute("INSERT INTO events (ts, user_id, kind, detail) VALUES (?,?,?,?)",
+                    (int(time.time()), uid, "mail_failed", f"{subject} ({type(err).__name__})"[:200]))
+        con.commit()
+        con.close()
+    mailer.send_later(to, subject, body, failed)
+
+
+def site_url():
+    """Adresse publique du site. Jamais tirée de la requête en production (en-tête Host falsifiable)."""
+    url = os.environ.get("ZIKOS_URL") or ("https://zikos-compta.ch" if PROD or not has_request_context() else request.host_url)
+    return url.rstrip("/")
+
+
+_OS = (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Windows", "Windows"), ("CrOS", "ChromeOS"),
+       ("Macintosh", "Mac"), ("Linux", "Linux"))
+_BROWSERS = (("Edg", "Edge"), ("OPR", "Opera"), ("SamsungBrowser", "Samsung Internet"), ("FxiOS", "Firefox"),
+             ("Firefox", "Firefox"), ("CriOS", "Chrome"), ("Chrome", "Chrome"), ("Version", "Safari"))
+
+
+def device(ua):
+    """User-Agent -> (« Firefox 128 · Windows », « ordinateur »). Déclaratif : un client peut mentir,
+    et un iPad se présente en général comme un Mac."""
+    ua = ua or ""
+    os_ = next((n for k, n in _OS if k in ua), "")
+    br = next((f"{n} {m[1]}" for k, n in _BROWSERS if (m := re.search(rf"\b{k}[a-zA-Z]*/(\d+)", ua))), "")
+    kind = ("téléphone" if "iPhone" in ua or ("Android" in ua and "Mobile" in ua) else
+            "tablette" if os_ in ("iPad", "Android") else "ordinateur" if os_ else "inconnu")
+    return " · ".join(x for x in (br, os_) if x) or "Appareil inconnu", kind
 
 
 # ---------------------------------------------------------------- mode local (profils)
 NO_PASSWORD = ""  # pw_hash et totp_secret vides : profil créé en local, ouvert sans mot de passe
-
-
-def open_profile(uid):
-    session.clear()  # nouvelle session (anti fixation)
-    session.update(uid=uid, login_at=int(time.time()), last=int(time.time()))
 
 
 def local_login(con):
@@ -238,7 +425,8 @@ def local_login(con):
         if not user:
             abort(404)
         if user["pw_hash"] == NO_PASSWORD:
-            open_profile(user["id"])
+            start_session(con, user["id"])
+            con.commit()
             return redirect(url_for("index"))
         return render_template("login.html", error=None, username=user["username"])
     profiles = con.execute("SELECT id, username, pw_hash != '' AS locked FROM users ORDER BY username COLLATE NOCASE").fetchall()
@@ -259,16 +447,33 @@ def safe_next(url):
     return None
 
 
-def throttled(con, ip):
+def rate_key(ip):
+    """Clé de limitation : l'adresse, ou le réseau /64 en IPv6 (un seul abonné en a des milliards)."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    return str(ipaddress.ip_network((a, 64), strict=False)) if a.version == 6 else ip
+
+
+def throttled(con, ip, username=None):
     now = int(time.time())
-    n_ip = con.execute("SELECT COUNT(*) FROM login_attempts WHERE ip=? AND ts>?", (ip, now - LOGIN_FAIL_IP[1])).fetchone()[0]
-    n_all = con.execute("SELECT COUNT(*) FROM login_attempts WHERE ts>?", (now - LOGIN_FAIL_ALL[1],)).fetchone()[0]
-    return n_ip >= LOGIN_FAIL_IP[0] or n_all >= LOGIN_FAIL_ALL[0]
+    n_ip = con.execute("SELECT COUNT(*) FROM login_attempts WHERE ip=? AND ts>?",
+                       (rate_key(ip), now - LOGIN_FAIL_IP[1])).fetchone()[0]
+    if n_ip >= LOGIN_FAIL_IP[0]:
+        return True
+    n_user = con.execute("SELECT COUNT(*) FROM login_attempts WHERE username=? AND ts>?",
+                         (username, now - LOGIN_FAIL_USER[1])).fetchone()[0] if username else 0
+    if n_user < LOGIN_FAIL_USER[0]:
+        return False
+    # Compte attaqué : son titulaire peut encore se connecter depuis une adresse où il a déjà réussi (ou par passkey)
+    return not con.execute("""SELECT 1 FROM events e JOIN users u ON u.id=e.user_id WHERE u.username=? AND e.ip=?
+                              AND e.kind IN ('login', 'login_passkey')""", (username, ip)).fetchone()
 
 
-def record_failure(con, ip):
-    """Échec (connexion ou invitation) : compte pour la limitation de throttled()."""
-    con.execute("INSERT INTO login_attempts VALUES (?,?)", (int(time.time()), ip))
+def record_failure(con, ip, username=None):
+    """Échec (connexion, confirmation ou invitation) : compte pour la limitation de throttled()."""
+    con.execute("INSERT INTO login_attempts (ts, ip, username) VALUES (?,?,?)", (int(time.time()), rate_key(ip), username))
     con.execute("DELETE FROM login_attempts WHERE ts<?", (int(time.time()) - 86400,))
     con.commit()
 
@@ -277,26 +482,33 @@ def _h(code):
     return hashlib.sha256(code.encode()).hexdigest()
 
 
-def check_second_factor(con, user, code):
+def check_second_factor(con, user, code, recovery_only=False):
     """Code TOTP (usage unique, tolérance ±30 s) ou code de secours (usage unique)."""
     if not code:
         return False
     if code.isdigit() and len(code) == 6:
+        if recovery_only:
+            return False
         totp = pyotp.TOTP(user["totp_secret"])
         step_now = int(time.time()) // 30
         for off in (0, -1, 1):
             step = step_now + off
             if step > (user["last_totp_step"] or 0) and hmac.compare_digest(totp.at(step * 30), code):
-                con.execute("UPDATE users SET last_totp_step=? WHERE id=?", (step, user["id"]))
-                return True
+                # condition dans l'UPDATE : deux requêtes simultanées ne peuvent pas utiliser le même code
+                return con.execute("UPDATE users SET last_totp_step=? WHERE id=? AND last_totp_step<?",
+                                   (step, user["id"], step)).rowcount == 1
         return False
     codes = json.loads(user["recovery"] or "[]")
     h = _h(code.lower())
     for c in codes:
         if hmac.compare_digest(c, h):
             codes.remove(c)
-            con.execute("UPDATE users SET recovery=? WHERE id=?", (json.dumps(codes), user["id"]))
+            if not con.execute("UPDATE users SET recovery=? WHERE id=? AND recovery=?",
+                               (json.dumps(codes), user["id"], user["recovery"])).rowcount:
+                return False
             log.warning("Code de secours utilisé (%d restants)", len(codes))
+            event(con, "recovery", user["id"], f"{len(codes)} restants")
+            notify(con, user["id"], f"Un code de secours a été utilisé sur ton compte ({len(codes)} restants).")
             return True
     return False
 

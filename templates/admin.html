@@ -1,0 +1,47 @@
+{% extends "admin_base.html" %}
+{% from "admin_base.html" import events_table with context %}
+{% block content %}
+<h1>Vue d'ensemble</h1>
+<div class="grid">
+  <div class="card kpi"><div class="l">Comptes</div><div class="v">{{ users|length }}</div></div>
+  <div class="card kpi ok"><div class="l">En ligne</div><div class="v">{{ users|selectattr('online')|list|length }}</div></div>
+  <div class="card kpi"><div class="l">Connexions (24 h)</div><div class="v">{{ kpi.ok }}</div></div>
+  <div class="card kpi {{ 'warn' if kpi.failed }}"><div class="l">Échecs (24 h)</div><div class="v">{{ kpi.failed }}</div></div>
+</div>
+
+<h2>Comptes</h2>
+<table>
+  <tr><th>Compte</th><th>E-mail</th><th>Créé</th><th>Dernière connexion</th><th class="n">Sessions</th><th class="n">Passkeys</th><th class="n">Stockage</th><th>État</th></tr>
+  {% for u in users %}
+  <tr class="click" data-href="{{ url_for('admin_user', uid=u.id) }}">
+    <td><span class="dot {{ 'on' if u.online }}" title="{{ 'en ligne' if u.online else 'hors ligne' }}"></span><a href="{{ url_for('admin_user', uid=u.id) }}">{{ u.username }}</a></td>
+    <td>{{ u.email or '—' }}</td><td>{{ u.created|ts or '—' }}</td><td>{{ u.last_login|tsh }}</td>
+    <td class="n">{{ u.online }}</td><td class="n">{{ u.passkeys }}</td><td class="n">{{ '%.1f'|format(sizes[u.id] / 1048576) }} Mo</td>
+    <td>{% if u.disabled %}<span class="badge annulee">bloqué</span>{% elif u.must_change %}<span class="badge">mot de passe à changer</span>{% else %}<span class="badge payee">actif</span>{% endif %}</td></tr>
+  {% else %}<tr><td class="muted">Aucun compte. Crée une invitation ci-dessous.</td></tr>{% endfor %}
+</table>
+
+<div class="card">
+  <h3>Inviter quelqu'un</h3>
+  <form method="post" action="{{ url_for('admin_invite') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="row">
+      <div style="flex:3"><label for="email">E-mail (facultatif)</label><input id="email" name="email" type="email" maxlength="254"></div>
+      <div><label for="hours">Valable</label><select id="hours" name="hours"><option value="24">24 heures</option><option value="48" selected>48 heures</option><option value="168">7 jours</option></select></div>
+      <div style="align-self:end"><button>Créer le lien</button></div>
+    </div>
+  </form>
+  {% if invites %}
+  <label>Invitations en attente</label>
+  <table>
+    {% for i in invites %}
+    <tr><td>{{ i.email or 'sans adresse' }}</td><td class="muted">créée le {{ i.created|tsh }}, expire le {{ i.expires|tsh }}</td>
+      <td><form method="post" action="{{ url_for('admin_invite_revoke', iid=i.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="small light">Annuler</button></form></td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+</div>
+
+<h2>Journal (200 derniers événements, gardés 90 jours)</h2>
+{{ events_table(events) }}
+{% endblock %}

@@ -56,6 +56,8 @@
 <div class="content">
 <main>
   {% for m in get_flashed_messages() %}<div class="flash" role="status">{{ m }}</div>{% endfor %}
+  {% if not local and g.sess and not g.sess.email and ep != 'settings_page' %}<div class="flash" role="status">Ajoute ton
+    <a href="{{ url_for('settings_page') }}#alert_email">e-mail d'alerte</a> : il te prévient si ton IBAN ou ton mot de passe change.</div>{% endif %}
   {% block content %}{% endblock %}
 </main>
 </div>
