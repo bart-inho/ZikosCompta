@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}Bilan {{ r.year }} – ZikosCompta{% endblock %}
+{% macro kpi(label, value, cls, before) %}
+  <div class="card kpi {{ cls }}"><div class="l">{{ label }}</div><div class="v">{{ value|chf }} <small>CHF</small></div>
+    {% if prev %}<div class="muted">{{ r.year - 1 }} : {{ before|chf }}</div>{% endif %}</div>
+{% endmacro %}
+{% macro download(kind, title, text, share) %}
+  <div><a class="btn dl" href="{{ url_for('report_pdf', kind=kind, year=r.year, lang=lang) }}">
+    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M6 10l6 6 6-6M4 21h16"/></svg>
+    <span><b>{{ title }}</b><small>{{ text }}</small></span></a>
+    <a class="btn light share" href="{{ url_for('report_pdf', kind=kind, year=r.year, lang=lang) }}" data-share hidden>📤 {{ share }}</a></div>
+{% endmacro %}
+{% macro bars(rows, names, total, cls) %}
+  {% for k, v in rows %}
+  <div class="hbar {{ cls }}"><div class="sumline"><span>{{ names.get(k, k) }}</span>
+      <span>{{ v|chf }} <small class="muted">{{ (v / total * 100)|round|int if total else 0 }} %</small></span></div>
+    <div class="track"><i style="width:{{ [[v / total * 100, 0]|max, 100]|min|round(1) if total else 0 }}%"></i></div></div>
+  {% endfor %}
+{% endmacro %}
+{% block content %}
+<h1>Bilan
+  <form class="yearsel"><input type="hidden" name="lang" value="{{ lang }}"><select name="year" data-autosubmit aria-label="Année">
+    {% for y in range(today[:4]|int + 1, 2024, -1) %}<option {{ 'selected' if y == r.year }}>{{ y }}</option>{% endfor %}
+  </select></form>
+  {% if not closed %}<span class="badge">Provisoire</span>{% endif %}</h1>
+
+<div class="dls">
+  {{ download('bilan', 'Télécharger le bilan', 'PDF · actifs, passifs, capital, amortissements', 'Partager le bilan') }}
+  {{ download('resultat', 'Télécharger le compte de résultat', 'PDF · recettes, dépenses et relevés détaillés', 'Partager le compte de résultat') }}
+</div>
+<div class="actions dlopts">
+  <form class="yearsel"><input type="hidden" name="year" value="{{ r.year }}">Langue des PDF
+    <select name="lang" data-autosubmit aria-label="Langue des PDF">{% for k, v in LANGS.items() %}<option value="{{ k }}" {{ 'selected' if k == lang }}>{{ v }}</option>{% endfor %}</select></form>
+  <a href="{{ url_for('export_year', year=r.year) }}">Tout télécharger avec les justificatifs (ZIP)</a>
+</div>
+
+<div class="grid">
+  {{ kpi('Recettes', r.total_income, 'ok', prev.total_income if prev) }}
+  {{ kpi('Dépenses', r.total_costs, 'warn', prev.total_costs if prev) }}
+  {{ kpi('Bénéfice' if r.result >= 0 else 'Perte', r.result, 'ok' if r.result >= 0 else 'warn', prev.result if prev) }}
+  {{ kpi('Capital propre', r.capital_end, '', prev.capital_end if prev) }}
+</div>
+
+{% set bank_todo = closed and r.bank_estimated %}
+{% if bank_todo or no_class or no_receipt or no_statement %}
+<div class="card">
+  <h3>À compléter</h3>
+  <ul class="todo">
+    {% if bank_todo %}<li><a href="{{ url_for('settings_page') }}">Solde bancaire au 31.12.{{ r.year }}</a> pas saisi : le bilan utilise un solde calculé.</li>{% endif %}
+    {% if no_class %}<li><a href="{{ url_for('assets_page') }}">{{ no_class }} objet{{ 's' if no_class > 1 }} sans classe d'amortissement</a> : non amorti{{ 's' if no_class > 1 }}.</li>{% endif %}
+    {% if no_receipt %}<li><a href="{{ url_for('expenses', year=r.year) }}">{{ no_receipt }} frais sans justificatif</a></li>{% endif %}
+    {% if no_statement %}<li><a href="{{ url_for('incomes', year=r.year) }}">{{ no_statement }} recette{{ 's' if no_statement > 1 }} sur décompte sans justificatif</a></li>{% endif %}
+  </ul>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="chead"><h3>Recettes et dépenses par mois</h3>
+    {% if r.receipts or r.cash_costs %}<div class="legend"><span><i class="inc"></i>Recettes</span><span><i class="cost"></i>Dépenses</span></div>{% endif %}</div>
+  {% if r.receipts or r.cash_costs %}
+  <div class="chart">
+    <div class="axis" aria-hidden="true">{% for t in (top, top // 2, 0) %}<span>{{ "{:,}".format(t).replace(",", "'") }}</span>{% endfor %}</div>
+    <div class="plot">
+      {% for m in months %}
+      <div class="month" tabindex="0" aria-label="{{ m.long }} : recettes {{ m.income|chf }}, dépenses {{ m.costs|chf }} CHF">
+        <div class="cols"><i class="inc" style="height:{{ [m.income / top * 100, 0]|max|round(2) }}%"></i><i class="cost" style="height:{{ [m.costs / top * 100, 0]|max|round(2) }}%"></i></div>
+        <span class="m">{{ m.name }}</span>
+        <div class="tip" aria-hidden="true"><b>{{ m.long }}</b><br>Recettes {{ m.income|chf }}<br>Dépenses {{ m.costs|chf }}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  <p class="muted">En CHF, à la date du paiement.
+    {% if r.amort %}L'amortissement de l'année ({{ r.amort|chf }}) n'est pas réparti par mois.{% endif %}
+    {% if r.invest %}Le matériel durable acheté ({{ r.invest|chf }}) n'est pas une dépense : il est à l'actif.{% endif %}</p>
+  {% else %}<p class="muted">Aucun mouvement en {{ r.year }}.</p>{% endif %}
+</div>
+
+<div class="duo">
+  <div class="card"><h3>Recettes par type</h3>
+    {% if incomes %}{{ bars(incomes, LINE_CATS, r.total_income, 'inc') }}{% else %}<p class="muted">Aucune recette encaissée.</p>{% endif %}</div>
+  <div class="card"><h3>Dépenses par catégorie</h3>
+    {% if costs %}{{ bars(costs, EC, r.total_costs, 'cost') }}{% else %}<p class="muted">Aucune dépense.</p>{% endif %}</div>
+
+  <div class="card"><h3>Situation au 31.12.{{ r.year }}</h3>
+    {% if not r.mixed %}<div class="sumline"><span>Banque{% if r.bank_estimated %} <small class="muted">(calculé)</small>{% endif %}</span><span>{{ r.bank|chf }}</span></div>{% endif %}
+    <div class="sumline"><span>Matériel durable</span><span>{{ r.equipment|chf }}</span></div>
+    <div class="sumline total"><span>Total actifs</span><span>{{ r.total_assets|chf }}</span></div>
+    <div class="sumline"><span>Dettes</span><span>{{ 0|chf }}</span></div>
+    <div class="sumline"><span>Capital propre</span><span>{{ r.capital_end|chf }}</span></div>
+    <div class="sumline total"><span>Total passifs</span><span>{{ r.capital_end|chf }}</span></div>
+    {% if r.debtor_rows %}<p class="muted"><a href="{{ url_for('doc_list', kind='facture') }}">{{ r.debtor_rows|length }} facture{{ 's' if r.debtor_rows|length > 1 }} en attente</a>
+      ({{ r.debtors|chf }} CHF) : comptée{{ 's' if r.debtor_rows|length > 1 }} en recettes l'année du paiement.</p>{% endif %}</div>
+  <div class="card"><h3>Évolution du capital</h3>
+    <div class="sumline"><span>Au 01.01.{{ r.year }}</span><span>{{ r.capital_start|chf }}</span></div>
+    <div class="sumline"><span>{{ '+ Bénéfice' if r.result >= 0 else '− Perte' }}</span><span>{{ r.result|abs|chf }}</span></div>
+    <div class="sumline"><span>+ Apports privés</span><span>{{ r.contributions|chf }}</span></div>
+    <div class="sumline"><span>− Prélèvements privés</span><span>{{ r.withdrawals|chf }}</span></div>
+    <div class="sumline total"><span>Au 31.12.{{ r.year }}</span><span>{{ r.capital_end|chf }}</span></div>
+    {% if r.mixed %}<p class="muted">Compte bancaire partagé : les recettes comptent comme prélèvements privés, les frais et le matériel comme apports.</p>{% endif %}</div>
+</div>
+{% endblock %}

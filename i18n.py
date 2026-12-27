@@ -45,7 +45,7 @@ DOC = {
         "no_facture": "Numéro de facture", "no_devis": "Numéro de devis", "date": "Date",
         "due": "Payable jusqu'au", "valid": "Valable jusqu'au", "event": "Date de l'événement",
         "pos": "Pos", "desc": "Description", "qty": "Quantité", "unit": "Prix unitaire", "price": "Prix (CHF)",
-        "total": "Total", "print": "Imprimer / Enregistrer en PDF",
+        "total": "Total", "print": "Imprimer / Enregistrer en PDF", "share": "Partager",
         # QR-facture (textes imposés par la norme SIX)
         "receipt": "Récépissé", "payment": "Section paiement", "account": "Compte / Payable à",
         "payer": "Payable par", "currency": "Monnaie", "amount": "Montant", "depot": "Point de dépôt",
@@ -56,22 +56,21 @@ DOC = {
         "no_facture": "Rechnungsnummer", "no_devis": "Offertnummer", "date": "Datum",
         "due": "Zahlbar bis", "valid": "Gültig bis", "event": "Datum des Anlasses",
         "pos": "Pos", "desc": "Beschreibung", "qty": "Menge", "unit": "Einzelpreis", "price": "Preis (CHF)",
-        "total": "Total", "print": "Drucken / Als PDF speichern",
+        "total": "Total", "print": "Drucken / Als PDF speichern", "share": "Teilen",
         "receipt": "Empfangsschein", "payment": "Zahlteil", "account": "Konto / Zahlbar an",
         "payer": "Zahlbar durch", "currency": "Währung", "amount": "Betrag", "depot": "Annahmestelle",
         "info": "Zusätzliche Informationen", "info_no": "Rechnungsnr.",
     },
 }
 
-# Bilan (report.html)
+# Bilan et compte de résultat (reportpdf.py, report.html)
 REPORT = {
     "fr": {
         "title": "Comptabilité", "h1": "Activité indépendante – comptes", "who": "musicien·ne indépendant·e",
         "period": "Période du", "to": "au",
         "method": "comptabilité simplifiée (art. 957 al. 2 CO), principe d'encaissement",
         "mixed": "compte bancaire privé utilisé aussi pour l'activité", "separate": "compte bancaire séparé",
-        "printed": "édité le", "print": "Imprimer / PDF", "zip": "Archive ZIP", "back": "retour",
-        "zip_title": "Factures, devis, justificatifs et bilan",
+        "printed": "édité le",
         "s1": "1. Recettes et dépenses", "income": "Recettes encaissées", "total_income": "Total recettes",
         "costs": "Dépenses", "total_costs": "Total dépenses", "profit": "Bénéfice", "loss": "Perte",
         "of_year": "de l'exercice",
@@ -111,15 +110,13 @@ REPORT = {
         "cr_title": "Compte de résultat {y}", "bilan_title": "Bilan au 31.12.{y}",
         "see_bilan": "Actifs, passifs et prélèvements et apports privés : voir le bilan au 31.12.{y}.",
         "see_cr": "Bénéfice ou perte : voir le compte de résultat {y}.",
-        "pdf_cr": "Compte de résultat (PDF)", "pdf_bilan": "Bilan (PDF)",
     },
     "de": {
         "title": "Buchhaltung", "h1": "Selbständige Erwerbstätigkeit – Abschluss", "who": "selbständige/r Musiker/in",
         "period": "Periode vom", "to": "bis",
         "method": "vereinfachte Buchführung (Art. 957 Abs. 2 OR), Ist-Prinzip (vereinnahmte Entgelte)",
         "mixed": "Privatkonto auch für die Tätigkeit verwendet", "separate": "separates Geschäftskonto",
-        "printed": "erstellt am", "print": "Drucken / PDF", "zip": "ZIP-Archiv", "back": "zurück",
-        "zip_title": "Rechnungen, Offerten, Belege und Abschluss",
+        "printed": "erstellt am",
         "s1": "1. Einnahmen und Ausgaben", "income": "Vereinnahmte Erträge", "total_income": "Total Einnahmen",
         "costs": "Ausgaben", "total_costs": "Total Ausgaben", "profit": "Gewinn", "loss": "Verlust",
         "of_year": "des Geschäftsjahres",
@@ -159,7 +156,6 @@ REPORT = {
         "cr_title": "Erfolgsrechnung {y}", "bilan_title": "Bilanz per 31.12.{y}",
         "see_bilan": "Aktiven, Passiven sowie Privatbezüge und -einlagen: siehe Bilanz per 31.12.{y}.",
         "see_cr": "Gewinn oder Verlust: siehe Erfolgsrechnung {y}.",
-        "pdf_cr": "Erfolgsrechnung (PDF)", "pdf_bilan": "Bilanz (PDF)",
     },
 }
 

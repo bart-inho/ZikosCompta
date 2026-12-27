@@ -84,6 +84,9 @@ ASSET_RATES = {
     "outils": 0.45,        # outils, ustensiles, appareils, emballages (flight cases)
 }
 ASSET_CLASSES = i18n.ASSET_CLASSES["fr"]
+MONTHS = [("Jan", "Janvier"), ("Fév", "Février"), ("Mar", "Mars"), ("Avr", "Avril"), ("Mai", "Mai"), ("Juin", "Juin"),
+          ("Juil", "Juillet"), ("Août", "Août"), ("Sep", "Septembre"), ("Oct", "Octobre"), ("Nov", "Novembre"),
+          ("Déc", "Décembre")]
 BANK_MODES = {"mixte": "Un seul compte (privé et activité mélangés)",
               "separe": "Compte bancaire séparé pour l'activité"}
 
@@ -106,6 +109,9 @@ DEFAULT_SETTINGS = {
     # (les comptes déjà déposés sans amortissement ne sont pas réécrits ; pas de rattrapage, notice A ch. 3)
     "amort_start": "2026",
 }
+
+# Encore à la valeur d'exemple = coordonnées pas complétées (sans la localité : on peut vraiment habiter Lausanne)
+UNSET_KEYS = ("name", "street", "iban")
 
 
 # ---------------------------------------------------------------- DB helpers
@@ -334,8 +340,11 @@ def ts(v):
 @app.url_defaults
 def static_version(endpoint, values):
     """?v=<date du fichier> : après une mise à jour, ni Cloudflare ni le navigateur ne servent l'ancien JS ou CSS."""
-    if endpoint == "static":
-        values["v"] = int(os.path.getmtime(os.path.join(app.static_folder, values["filename"])))
+    if endpoint == "static" and "filename" in values:
+        try:
+            values["v"] = int(os.path.getmtime(os.path.join(app.static_folder, values["filename"])))
+        except OSError:
+            pass
 
 
 @app.context_processor
@@ -485,7 +494,7 @@ def doc_edit(kind=None, did=None):
 def doc_view(did):
     d, c, lines = load_doc(did)
     s = settings()
-    unset = any(s.get(k) == DEFAULT_SETTINGS[k] for k in ("name", "street", "zip", "city", "iban"))
+    unset = any(s.get(k) == DEFAULT_SETTINGS[k] for k in UNSET_KEYS)
     default_due = (date.today() + timedelta(days=int(s["payment_days"]))).isoformat()  # facture créée depuis un devis
     return render_template("doc_view.html", d=d, c=c, lines=lines, total=doc_total(did), unset=unset,
                            default_due=default_due, frozen_iban=json.loads(d["payee"] or "{}").get("iban"))
@@ -494,6 +503,8 @@ def doc_view(did):
 def load_doc(did):
     d = db().execute("SELECT * FROM documents WHERE id=?", (did,)).fetchone() or abort(404)
     c = db().execute("SELECT * FROM clients WHERE id=?", (d["client_id"],)).fetchone()
+    if c:  # adresse pas encore complétée (client importé) : vide, pas « None » sur la facture
+        c = {k: c[k] or "" for k in c.keys()}
     lines = db().execute("SELECT * FROM lines WHERE doc_id=? ORDER BY pos", (did,)).fetchall()
     return d, c, lines
 
@@ -964,7 +975,7 @@ def export_year():
             if p.startswith(root + os.sep) and os.path.isfile(p) and p not in added:
                 added.add(p)
                 z.write(p, "justificatifs/" + os.path.relpath(p, root).replace(os.sep, "/"))
-        z.writestr(f"rapport-{year}.html", _standalone(render_report(year, settings().get("doc_lang"))))
+        z.writestr(f"rapport-{year}.html", render_report(year, settings().get("doc_lang")))
         for kind in REPORT_PDFS:
             lg = settings().get("doc_lang")
             z.writestr(report_pdf_name(kind, year, lg), report_pdf_bytes(kind, year, lg))
@@ -973,6 +984,7 @@ def export_year():
 
 
 def render_report(year, lang):
+    """Rapport complet en une page HTML autonome, pour l'archive ZIP."""
     lg = i18n.lang(lang)
     return render_template("report.html", r=report_data(year), s=settings(), printed=date.today().isoformat(),
                            L=i18n.REPORT[lg], LC=i18n.LINE_CATS[lg], EC=report_cats(lg), AC=i18n.ASSET_SHORT[lg],
@@ -984,10 +996,42 @@ def report_cats(lg):
     return {**i18n.EXPENSE_CATS[lg], "amortissement": i18n.REPORT[lg]["amort"]}
 
 
+def monthly(r):
+    """Recettes encaissées et dépenses payées, mois par mois. Hors matériel durable (à l'actif) et amortissement (annuel)."""
+    months = [dict(name=n, long=lg, income=0.0, costs=0.0) for n, lg in MONTHS]
+    for d in r["receipts"]:
+        months[int(d["paid_date"][5:7]) - 1]["income"] += d["total"]
+    for e in r["spendings"]:
+        if e["category"] != "investissement":
+            months[int(e["exp_date"][5:7]) - 1]["costs"] += e["amount"]
+    return months
+
+
+def nice_ceil(v):
+    """Haut de l'axe : premier nombre rond (1, 2, 4, 6, 8 ou 10 × 10ⁿ) qui contient v."""
+    if v <= 0:
+        return 100
+    p = 10 ** (len(str(int(v))) - 1)
+    return next(m * p for m in (1, 2, 4, 6, 8, 10) if m * p >= v)
+
+
 @app.route("/rapport")
 def report():
-    year = int(request.args.get("year", date.today().year))
-    return render_report(year, request.args.get("lang") or settings().get("doc_lang"))
+    """Tableau de bord de l'exercice et téléchargement des deux PDF."""
+    year = request.args.get("year", type=int) or date.today().year
+    if not 2000 <= year <= 2100:
+        abort(404)
+    r, prev = report_data(year), report_data(year - 1)
+    months = monthly(r)
+    by_amount = lambda d: sorted(((k, v) for k, v in d.items() if v), key=lambda kv: -kv[1])  # noqa: E731
+    return render_template("bilan.html", r=r, months=months, EC=report_cats("fr"),
+                           top=nice_ceil(max(max(m["income"], m["costs"]) for m in months)),
+                           prev=prev if prev["receipts"] or prev["spendings"] else None,
+                           incomes=by_amount(r["income"]), costs=by_amount(r["costs"]),
+                           closed=date.today().year > year, lang=i18n.lang(request.args.get("lang") or settings().get("doc_lang")),
+                           no_receipt=sum(1 for e in r["spendings"] if not e["receipt"] and not e.get("fee_of")),
+                           no_statement=sum(1 for d in r["receipts"] if d["statement"] and not d["receipt"]),
+                           no_class=sum(1 for a in r["assets"] if not a["cls"]) if year >= r["amort_start"] else 0)
 
 
 REPORT_PDFS = ("bilan", "resultat")
@@ -1144,7 +1188,7 @@ def settings_render(s):
     pks = [] if security.LOCAL else auth_db().execute(
         "SELECT id, name, created, last_used FROM passkeys WHERE user_id=? ORDER BY created", (session["uid"],)).fetchall()
     # Coordonnées encore celles d'exemple : les factures et la QR-facture seraient fausses
-    unset = [k for k in ("name", "street", "zip", "city", "iban") if s.get(k) == DEFAULT_SETTINGS[k]]
+    unset = [k for k in UNSET_KEYS if s.get(k) == DEFAULT_SETTINGS[k]]
     sessions = [] if security.LOCAL else account.open_sessions(auth_db(), session["uid"])
     return render_template("settings.html", s=s, years=yrs, can_import=empty, passkeys=pks, unset=unset, sessions=sessions)
 
