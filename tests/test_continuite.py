@@ -48,6 +48,9 @@ def check(label):
         ok(r["total_assets"], r["capital_end"], f"{label} {y} actifs = passifs")
         ok(r["result"], r["total_income"] - r["total_costs"], f"{label} {y} résultat")
         ok(sum(a["open"] for a in r["assets"]) + r["invest"] - r["amort"], r["equipment"], f"{label} {y} matériel")
+        months = A.monthly(r)
+        ok(sum(m["income"] for m in months), r["total_income"], f"{label} {y} recettes par mois")
+        ok(sum(m["costs"] for m in months), r["cash_costs"], f"{label} {y} dépenses par mois")
         if prev:
             ok(prev["capital_end"], r["capital_start"], f"{label} capital 31.12.{y - 1} → 01.01.{y}")
             ok(prev["equipment"], sum(a["open"] for a in r["assets"]), f"{label} matériel 31.12.{y - 1} → 01.01.{y}")
