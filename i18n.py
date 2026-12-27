@@ -12,11 +12,11 @@ LINE_CATS = {
 }
 EXPENSE_CATS = {
     "fr": {"transport": "Transports / déplacements", "carburant": "Carburant", "repas": "Repas",
-           "materiel": "Matériel (consommable)", "investissement": "Mobilier et matériel durable",
+           "materiel": "Matériel", "investissement": "Mobilier et matériel durable",
            "logiciel": "Logiciels / abonnements", "local": "Loyer studio / local",
            "commission": "Commissions retenues (plateformes, sociétés de gestion)", "autre": "Autres frais"},
     "de": {"transport": "Transport / Reisen", "carburant": "Treibstoff", "repas": "Verpflegung",
-           "materiel": "Material (Verbrauchsmaterial)", "investissement": "Mobiliar und langlebiges Material",
+           "materiel": "Material", "investissement": "Mobiliar und langlebiges Material",
            "logiciel": "Software / Abonnemente", "local": "Miete Studio / Raum",
            "commission": "Einbehaltene Kommissionen (Plattformen, Verwertungsgesellschaften)", "autre": "Übrige Aufwände"},
 }
