@@ -48,8 +48,6 @@ Vérifier la continuité des comptes d'une année à l'autre (base temporaire) :
 
 Vérifier la sécurité du mode en ligne (sessions, confirmations, IBAN figé, `/admin`) : `python tests/test_securite.py`
 
-Essayer la version en ligne et `/admin` sur son ordinateur, avec des comptes fictifs : `python tests/demo_en_ligne.py`
-
 ## Compiler l'exécutable
 
 ```bash
