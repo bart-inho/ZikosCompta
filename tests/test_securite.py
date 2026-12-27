@@ -76,6 +76,7 @@ class Browser:
         return self.get(url).status_code == 200
 
 
+check(re.search(r'passkeys\.js\?v=\d+"', Browser().get("/login").text), "JS versionné : pas d'ancienne copie en cache")
 uid, recovery = account("zoe")
 account("max")
 account("chef", "admin")

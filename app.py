@@ -331,6 +331,13 @@ def ts(v):
     return datetime.fromtimestamp(int(v)).strftime("%d.%m.%Y") if v else ""
 
 
+@app.url_defaults
+def static_version(endpoint, values):
+    """?v=<date du fichier> : après une mise à jour, ni Cloudflare ni le navigateur ne servent l'ancien JS ou CSS."""
+    if endpoint == "static":
+        values["v"] = int(os.path.getmtime(os.path.join(app.static_folder, values["filename"])))
+
+
 @app.context_processor
 def inject():
     return {"LINE_CATS": LINE_CATS, "EXPENSE_CATS": EXPENSE_CATS, "ASSET_CLASSES": ASSET_CLASSES, "ASSET_RATES": ASSET_RATES, "BANK_MODES": BANK_MODES, "LANGS": i18n.LANGS,
