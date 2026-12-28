@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>{{ 'Frais ' ~ e.number if e and e.id else 'Nouveau frais' }}</h1>
+{% if closed %}<div class="flash" role="status">{{ closed }}</div>{% endif %}
 <form method="post" enctype="multipart/form-data" class="card"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <fieldset {{ 'disabled' if closed }}>
   <div class="row">
     <div><label>Date</label><input type="date" name="exp_date" required value="{{ e.exp_date if e else today }}"></div>
     <div><label>Montant CHF</label><input type="number" step="0.01" name="amount" required value="{{ e.amount if e }}" autofocus></div>
@@ -20,10 +22,11 @@
   <p class="muted">Le fichier est copié dans <code>justificatifs/AAAA/MM/</code>. « Mobilier et matériel durable » va au bilan (actif) et non dans les charges :
     chaque année, une part (taux ci-dessus, sur la valeur restante) passe en charge comme amortissement.
     Une commission retenue sur un décompte (SUISA, plateforme) se saisit avec la recette, pas ici.</p>
-  <p class="actions">
+  {% if not closed %}<p class="actions">
     <button>Enregistrer</button>
     {% if not (e and e.id) %}<button name="again" value="1" class="light">Enregistrer + nouveau</button>{% endif %}
     {% if e and e.id %}<button name="delete" value="1" class="danger" formnovalidate data-confirm="Supprimer ce frais ?">Supprimer</button>{% endif %}
-  </p>
+  </p>{% endif %}
+  </fieldset>
 </form>
 {% endblock %}

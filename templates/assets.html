@@ -13,7 +13,7 @@
   {% for e in assets %}{% set p = plan.get(e.id) %}
   <tr><td data-l="N°"><a href="{{ url_for('expense_edit', eid=e.id) }}">{{ e.number }}</a></td><td data-l="Achat">{{ e.exp_date|dch }}</td>
     <td class="w" data-l="Description">{{ e.description }}</td><td class="n w" data-l="Prix">{{ e.amount|chf }}</td>
-    <td class="w" data-l="Classe d'amortissement"><select name="c{{ e.id }}">{% if not e.asset_class %}<option value="">° à classer</option>{% endif %}
+    <td class="w" data-l="Classe d'amortissement"><select name="c{{ e.id }}" {{ 'disabled title="Exercice clôturé"'|safe if e.id in closed }}>{% if not e.asset_class %}<option value="">° à classer</option>{% endif %}
       {% for k, v in ASSET_CLASSES.items() %}<option value="{{ k }}" {{ 'selected' if e.asset_class == k }}>{{ v }} — {{ (ASSET_RATES[k] * 100)|round|int }} %</option>{% endfor %}</select></td>
     <td class="n" data-l="Amort. {{ year }}">{{ p.amort|chf if p else '' }}</td><td class="n" data-l="Valeur 31.12.{{ year }}">{{ p.close|chf if p else '' }}</td></tr>
   {% endfor %}
@@ -30,7 +30,7 @@
   {% for e in others %}
   <tr><td data-l="N°"><a href="{{ url_for('expense_edit', eid=e.id) }}">{{ e.number }}</a></td><td data-l="Achat">{{ e.exp_date|dch }}</td>
     <td class="w" data-l="Description">{{ e.description }}</td><td data-l="Catégorie">{{ EXPENSE_CATS.get(e.category, e.category) }}</td><td class="n" data-l="Montant">{{ e.amount|chf }}</td>
-    <td class="w" data-l="Amortir comme"><select name="c{{ e.id }}"><option value="">— reste en frais</option>
+    <td class="w" data-l="Amortir comme"><select name="c{{ e.id }}" {{ 'disabled title="Exercice clôturé"'|safe if e.id in closed }}><option value="">— reste en frais</option>
       {% for k, v in ASSET_CLASSES.items() %}<option value="{{ k }}">{{ v }} — {{ (ASSET_RATES[k] * 100)|round|int }} %</option>{% endfor %}</select></td></tr>
   {% endfor %}
   </table>

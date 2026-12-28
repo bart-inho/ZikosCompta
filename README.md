@@ -49,6 +49,9 @@ Tests (base temporaire, `data/` n'est pas ouvert) : `python tests/test_continuit
 
 Vérifier la sécurité du mode en ligne (sessions, confirmations, IBAN figé, `/admin`) : `python tests/test_securite.py`
 
+Clôture d'un exercice (page Bilan, une fois l'année terminée : elle passe en lecture seule avec les précédentes, jusqu'à
+« Rouvrir l'exercice ») : `python tests/test_cloture.py`
+
 ## Compiler l'exécutable
 
 ```bash

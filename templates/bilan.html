@@ -20,9 +20,9 @@
 {% block content %}
 <h1>Bilan
   <form class="yearsel"><input type="hidden" name="lang" value="{{ lang }}"><select name="year" data-autosubmit aria-label="Année">
-    {% for y in range(today[:4]|int + 1, 2024, -1) %}<option {{ 'selected' if y == r.year }}>{{ y }}</option>{% endfor %}
+    {% for y in range(today[:4]|int + 1, [2024, (closed_year or 2025) - 1]|min, -1) %}<option {{ 'selected' if y == r.year }}>{{ y }}</option>{% endfor %}
   </select></form>
-  {% if not closed %}<span class="badge">Provisoire</span>{% endif %}</h1>
+  {% if r.year <= closed_year %}<span class="badge accepte">Clôturé</span>{% elif not closed %}<span class="badge">Provisoire</span>{% endif %}</h1>
 
 <div class="dls">
   {{ download('bilan', 'Télécharger le bilan', 'PDF · actifs, passifs, capital, amortissements', 'Partager le bilan') }}
@@ -33,6 +33,14 @@
     <select name="lang" data-autosubmit aria-label="Langue des PDF">{% for k, v in LANGS.items() %}<option value="{{ k }}" {{ 'selected' if k == lang }}>{{ v }}</option>{% endfor %}</select></form>
   <a href="{{ url_for('export_year', year=r.year) }}">Tout télécharger avec les justificatifs (ZIP)</a>
 </div>
+<div class="actions dlopts">
+  {% if r.year < closed_year %}<span class="muted">Pour rouvrir {{ r.year }}, rouvre d'abord <a href="{{ url_for('report', year=closed_year) }}">l'exercice {{ closed_year }}</a>.</span>
+  {% elif not closed %}<span class="muted">Exercice à clôturer dès le 01.01.{{ r.year + 1 }}.</span>
+  {% else %}<form method="post" action="{{ url_for('closing') }}" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="year" value="{{ r.year }}">
+    {% if r.year == closed_year %}<button class="light" name="action" value="rouvrir" data-confirm="Rouvrir l'exercice {{ r.year }} ? Ses écritures redeviendront modifiables. Si ta déclaration {{ r.year }} est déjà déposée, les chiffres pourraient ne plus y correspondre.">Rouvrir l'exercice {{ r.year }}</button>
+    {% else %}<button name="action" value="cloturer" data-confirm="Clôturer l'exercice {{ r.year }} et les années précédentes ? Leurs frais, recettes et factures ne seront plus modifiables. Tu pourras le rouvrir.">Clôturer l'exercice {{ r.year }}</button>{% endif %}</form>{% endif %}
+</div>
 
 <div class="grid">
   {{ kpi('Recettes', r.total_income, 'ok', prev.total_income if prev) }}
@@ -42,7 +50,7 @@
 </div>
 
 {% set bank_todo = closed and r.bank_estimated %}
-{% if bank_todo or no_class or no_receipt or no_statement %}
+{% if r.year > closed_year and (bank_todo or no_class or no_receipt or no_statement) %}
 <div class="card">
   <h3>À compléter</h3>
   <ul class="todo">
