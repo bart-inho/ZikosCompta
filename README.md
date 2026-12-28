@@ -52,6 +52,9 @@ Vérifier la sécurité du mode en ligne (sessions, confirmations, IBAN figé, `
 Clôture d'un exercice (page Bilan, une fois l'année terminée : elle passe en lecture seule avec les précédentes, jusqu'à
 « Rouvrir l'exercice ») : `python tests/test_cloture.py`
 
+Matériel cassé ou plus utilisé : lien « Cassé ou plus utilisé ? » dans la page Matériel. L'amortissement s'arrête et la valeur restante passe en charge
+l'année de la sortie (testé par les deux tests de comptes ci-dessus).
+
 ## Compiler l'exécutable
 
 ```bash

@@ -72,7 +72,9 @@ CREATE TABLE IF NOT EXISTS expenses (
 CREATE TABLE IF NOT EXISTS years (year INTEGER PRIMARY KEY, opening_bank REAL DEFAULT 0, closing_bank REAL);
 """
 # Colonnes ajoutées après coup : ajoutées aux bases existantes au premier accès
-ADDED_COLUMNS = {"expenses": {"supplier": "TEXT", "asset_class": "TEXT"}, "years": {"closing_bank": "REAL"},
+# disposed : date de sortie du matériel durable (NULL = encore utilisé) ; disposal : raison (i18n.DISPOSALS)
+ADDED_COLUMNS = {"expenses": {"supplier": "TEXT", "asset_class": "TEXT", "disposed": "TEXT", "disposal": "TEXT"},
+                 "years": {"closing_bank": "REAL"},
                  # payee : coordonnées et IBAN figés (JSON), voir freeze_payee ; NULL = réglages actuels
                  "documents": {"lang": "TEXT DEFAULT 'fr'", "payee": "TEXT"}}
 # Amortissement dégressif sur la valeur comptable : taux annuels de l'AFC (notice A 1995, entreprises commerciales).
@@ -84,6 +86,7 @@ ASSET_RATES = {
     "outils": 0.45,        # outils, ustensiles, appareils, emballages (flight cases)
 }
 ASSET_CLASSES = i18n.ASSET_CLASSES["fr"]
+DISPOSALS = i18n.DISPOSALS["fr"]
 MONTHS = [("Jan", "Janvier"), ("Fév", "Février"), ("Mar", "Mars"), ("Avr", "Avril"), ("Mai", "Mai"), ("Juin", "Juin"),
           ("Juil", "Juillet"), ("Août", "Août"), ("Sep", "Septembre"), ("Oct", "Octobre"), ("Nov", "Novembre"),
           ("Déc", "Décembre")]
@@ -363,7 +366,7 @@ def static_version(endpoint, values):
 
 @app.context_processor
 def inject():
-    return {"LINE_CATS": LINE_CATS, "EXPENSE_CATS": EXPENSE_CATS, "ASSET_CLASSES": ASSET_CLASSES, "ASSET_RATES": ASSET_RATES, "BANK_MODES": BANK_MODES, "LANGS": i18n.LANGS,
+    return {"LINE_CATS": LINE_CATS, "EXPENSE_CATS": EXPENSE_CATS, "ASSET_CLASSES": ASSET_CLASSES, "ASSET_RATES": ASSET_RATES, "DISPOSALS": DISPOSALS, "BANK_MODES": BANK_MODES, "LANGS": i18n.LANGS,
             "today": date.today().isoformat()}
 
 
@@ -709,7 +712,7 @@ def expense_edit(eid=None):
         # Une classe d'amortissement choisie fait du frais du matériel durable, quelle que soit la catégorie
         asset_class = f.get("asset_class") or None
         category = "investissement" if asset_class else f["category"]
-        problem = closed_problem(f["exp_date"]) or asset_problem(e, category, asset_class, f["exp_date"])
+        problem = closed_problem(f["exp_date"]) or disposed_problem(e, category, f["exp_date"]) or asset_problem(e, category, asset_class, f["exp_date"])
         if problem:
             flash(problem)
             return render_template("expense_form.html", e={**(dict(e) if e else {}), **f.to_dict()}), 400
@@ -733,7 +736,49 @@ def expense_edit(eid=None):
         db().commit()
         flash(f"Frais {number} enregistré" + (" comme matériel durable (amorti)." if category != f["category"] else "."))
         return redirect(url_for("expense_edit") if f.get("again") else url_for("expenses"))
-    return render_template("expense_form.html", e=e, closed=closed)
+    asset = book = None
+    if e and e["category"] == "investissement":
+        asset, y = e, int((e["disposed"] or date.today().isoformat())[:4])
+        row = next((a for a in depreciation_plan(y) if a["id"] == eid), None)
+        # valeur à passer en charge : celle du 01.01, ou le prix d'achat si l'objet est de l'année
+        book = 0.0 if row is None else row["cost"] if row["new"] else row["open"]
+    return render_template("expense_form.html", e=e, closed=closed, asset=asset, book=book,
+                           disposal_closed=closed_problem(e["disposed"]) if asset else None)
+
+
+@app.route("/materiel/<int:eid>/sortie", methods=["POST"])
+def asset_disposal(eid):
+    """Sort un objet cassé ou plus utilisé (sa valeur restante passe en charge à cette date), ou annule la sortie."""
+    e = db().execute("SELECT * FROM expenses WHERE id=? AND category='investissement'", (eid,)).fetchone()
+    if not e:
+        abort(404)
+    f, back = request.form, redirect(url_for("expense_edit", eid=eid) + "#sortie")
+    if f["action"] == "annuler":
+        day = reason = None
+        problem = closed_problem(e["disposed"])
+        msg = f"Sortie de {e['number']} annulée : l'amortissement reprend."
+    elif f["action"] == "sortir" and f["disposal"] in DISPOSALS:
+        day, reason = datetime.strptime(f["disposed"], "%Y-%m-%d").date().isoformat(), f["disposal"]
+        problem = closed_problem(e["disposed"], day)
+        if not problem and not e["exp_date"] <= day <= date.today().isoformat():
+            problem = f"Date de sortie : entre l'achat ({dch(e['exp_date'])}) et aujourd'hui."
+        msg = f"{e['number']} sorti le {dch(day)}."
+    else:
+        abort(400)
+    if problem:
+        flash(problem)
+        return back
+    db().execute("UPDATE expenses SET disposed=?, disposal=? WHERE id=?", (day, reason, eid))
+    db().commit()
+    flash(msg)
+    return back
+
+
+def disposed_problem(e, category, exp_date):
+    """Message d'erreur si cette modification contredit la sortie déjà enregistrée de l'objet, sinon None."""
+    if e and e["disposed"] and (category != "investissement" or exp_date > e["disposed"]):
+        return f"{e['number']} est sorti le {dch(e['disposed'])} : annule d'abord la sortie, ou garde une date d'achat antérieure."
+    return None
 
 
 def asset_problem(e, category, asset_class, exp_date):
@@ -902,7 +947,10 @@ def report_data(year):
     cash_costs = sum(costs.values())   # dépenses payées (sans l'amortissement, qui ne sort pas d'argent)
     if amort:
         costs["amortissement"] = amort
-    total_costs = cash_costs + amort
+    disposals = sum(a["written_off"] for a in assets)
+    if disposals:
+        costs["sortie"] = disposals
+    total_costs = cash_costs + amort + disposals
     result = total_income - total_costs
     equipment_start = sum(a["open"] for a in assets)
     equipment = sum(a["close"] for a in assets)  # valeur comptable au 31.12
@@ -953,7 +1001,7 @@ def report_data(year):
                 capital_start=capital_start, capital_end=capital_end,
                 withdrawals=withdrawals, contributions=contributions,
                 debtors=debtors, debtor_rows=debtor_rows, receipts=receipts, spendings=spendings,
-                cash_costs=cash_costs, amort=amort, assets=assets, amort_start=amort_start(),
+                cash_costs=cash_costs, amort=amort, disposals=disposals, assets=assets, amort_start=amort_start(),
                 pre_start=any(int(a["bought"][:4]) < amort_start() and a["cls"] for a in assets))
 
 
@@ -967,12 +1015,15 @@ def amort_start():
 def depreciation_plan(year):
     """Plan d'amortissement de l'exercice : une ligne par objet encore au bilan (ou acheté dans l'année).
     Dégressif sur la valeur comptable, taux annuel complet dès l'année d'achat (ou dès amort_start pour le matériel
-    plus ancien) ; reste < 1 CHF amorti entièrement. Sans classe : porté au prix d'achat, non amorti."""
+    plus ancien) ; reste < 1 CHF amorti entièrement. Sans classe : porté au prix d'achat, non amorti.
+    Objet sorti : toute la valeur restante part en charge l'année de la sortie (written_off), puis il quitte le plan."""
     start = amort_start()
     rows = []
-    for e in db().execute("""SELECT id, number, exp_date, description, supplier, amount, asset_class FROM expenses
-                             WHERE category='investissement' AND substr(exp_date,1,4)<=? ORDER BY exp_date, number""",
-                          (str(year),)):
+    for e in db().execute("""SELECT id, number, exp_date, description, supplier, amount, asset_class, disposed, disposal
+                             FROM expenses WHERE category='investissement' AND substr(exp_date,1,4)<=?
+                             AND (disposed IS NULL OR substr(disposed,1,4)>=?) ORDER BY exp_date, number""",
+                          (str(year), str(year))):
+        out = (e["disposed"] or "").startswith(str(year))
         bought = int(e["exp_date"][:4])
         rate = ASSET_RATES.get(e["asset_class"])
         bv, open_, amort = e["amount"], None, 0.0
@@ -980,7 +1031,7 @@ def depreciation_plan(year):
             if yy == year:
                 open_ = bv if bought < year else 0.0
             d = 0.0
-            if rate and yy >= start and bv > 0:
+            if rate and yy >= start and bv > 0 and not (out and yy == year):
                 d = round(bv * rate, 2)
                 if bv - d < 1:
                     d = bv
@@ -989,9 +1040,11 @@ def depreciation_plan(year):
             bv = round(bv - d, 2)
         if open_ == 0 and bought < year:
             continue  # entièrement amorti les années précédentes
+        written_off = bv if out else 0.0
         rows.append(dict(id=e["id"], number=e["number"], bought=e["exp_date"], item=e["description"], supplier=e["supplier"],
                          cls=e["asset_class"] if rate else None, rate=rate, cost=e["amount"], open=open_,
-                         amort=amort, close=bv, new=bought == year))
+                         amort=amort, written_off=written_off, close=round(bv - written_off, 2), new=bought == year,
+                         disposed=e["disposed"] if out else None, disposal=e["disposal"] if out else None))
     return rows
 
 
@@ -1039,16 +1092,17 @@ def render_report(year, lang):
     lg = i18n.lang(lang)
     return render_template("report.html", r=report_data(year), s=settings(), printed=date.today().isoformat(),
                            L=i18n.REPORT[lg], LC=i18n.LINE_CATS[lg], EC=report_cats(lg), AC=i18n.ASSET_SHORT[lg],
+                           DC=i18n.DISPOSALS[lg],
                            lang=lg)
 
 
 def report_cats(lg):
-    """Catégories de dépenses du rapport : celles du formulaire + « Amortissements » (calculé, jamais saisi)."""
-    return {**i18n.EXPENSE_CATS[lg], "amortissement": i18n.REPORT[lg]["amort"]}
+    """Catégories de dépenses du rapport : celles du formulaire + « Amortissements » et matériel sorti (calculés, jamais saisis)."""
+    return {**i18n.EXPENSE_CATS[lg], "amortissement": i18n.REPORT[lg]["amort"], "sortie": i18n.REPORT[lg]["disposals"]}
 
 
 def monthly(r):
-    """Recettes encaissées et dépenses payées, mois par mois. Hors matériel durable (à l'actif) et amortissement (annuel)."""
+    """Recettes encaissées et dépenses payées, mois par mois. Hors matériel durable (à l'actif), amortissement et sorties (annuels)."""
     months = [dict(name=n, long=lg, income=0.0, costs=0.0) for n, lg in MONTHS]
     for d in r["receipts"]:
         months[int(d["paid_date"][5:7]) - 1]["income"] += d["total"]
@@ -1082,7 +1136,7 @@ def report():
                            closed=date.today().year > year, closed_year=closed_year(), lang=i18n.lang(request.args.get("lang") or settings().get("doc_lang")),
                            no_receipt=sum(1 for e in r["spendings"] if not e["receipt"] and not e.get("fee_of")),
                            no_statement=sum(1 for d in r["receipts"] if d["statement"] and not d["receipt"]),
-                           no_class=sum(1 for a in r["assets"] if not a["cls"]) if year >= r["amort_start"] else 0)
+                           no_class=sum(1 for a in r["assets"] if not a["cls"] and not a["disposed"]) if year >= r["amort_start"] else 0)
 
 
 @app.route("/rapport/cloture", methods=["POST"])
@@ -1114,7 +1168,7 @@ def report_pdf_bytes(kind, year, lang):
     lg = i18n.lang(lang)
     r, s, L, printed = report_data(year), settings(), i18n.REPORT[lg], date.today().isoformat()
     if kind == "bilan":
-        return reportpdf.balance_sheet(r, s, L, i18n.ASSET_SHORT[lg], printed)
+        return reportpdf.balance_sheet(r, s, L, i18n.ASSET_SHORT[lg], i18n.DISPOSALS[lg], printed)
     return reportpdf.income_statement(r, s, L, i18n.LINE_CATS[lg], report_cats(lg), printed)
 
 

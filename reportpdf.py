@@ -217,9 +217,9 @@ def income_statement(r, s, L, LC, EC, printed):
     return bytes(pdf.output())
 
 
-def balance_sheet(r, s, L, AC, printed):
+def balance_sheet(r, s, L, AC, DC, printed):
     """Bilan (état des actifs et des passifs au 31.12), prélèvements et apports privés, plan d'amortissement,
-    débiteurs. AC : libellés courts des classes d'amortissement."""
+    débiteurs. AC : libellés courts des classes d'amortissement, DC : motifs de sortie."""
     y = r["year"]
     pdf = _start(r, s, L, L["bilan_title"].format(y=y), printed)
     pl = L["profit"] if r["result"] >= 0 else L["loss"]
@@ -261,16 +261,22 @@ def balance_sheet(r, s, L, AC, printed):
 
     pdf.h2(f"3. {L['s_amort']} {y}")
     if r["assets"]:
-        cols = [(18, L["a_bought"], "L"), (40, L["a_item"], "L"), (24, L["a_class"], "L"), (11, L["a_rate"], "R"),
-                (19, L["a_cost"], "R"), (19, L["a_open"], "R"), (19, L["a_amort"], "R"), (20, L["a_close"], "R")]
-        rows = [[_dch(a["bought"]), f"{a['number'] or ''} {a['item'] or ''}".strip(), AC.get(a["cls"]) or "°",
+        out = any(a["disposed"] for a in r["assets"])  # colonne « Sortie » seulement si l'année en a une
+        widths = (18, 31, 21, 10, 19, 18, 17, 17, 19) if out else (18, 40, 24, 11, 19, 19, 19, 0, 20)
+        heads = ("a_bought", "a_item", "a_class", "a_rate", "a_cost", "a_open", "a_amort", "a_out", "a_close")
+        cols = [(w, L[h], "L" if i < 3 else "R") for i, (w, h) in enumerate(zip(widths, heads))]
+        rows = [[_dch(a["bought"]), f"{a['number'] or ''} {a['item'] or ''}".strip()
+                 + (f" ({L['out_on'].format(d=_dch(a['disposed']), r=DC[a['disposal']])})" if a["disposed"] else ""), AC.get(a["cls"]) or "°",
                  f"{round(a['rate'] * 100)} %" if a["rate"] else "–", _chf(a["cost"]), _chf(a["open"]),
-                 _chf(a["amort"]), _chf(a["close"])] for a in r["assets"]]
+                 _chf(a["amort"]), _chf(a["written_off"]), _chf(a["close"])] for a in r["assets"]]
         rows.append(["", L["total"], "", "", "", _chf(sum(a["open"] for a in r["assets"])), _chf(r["amort"]),
-                     _chf(r["equipment"])])
+                     _chf(r["disposals"]), _chf(r["equipment"])])
+        if not out:
+            for line in (cols, *rows):
+                del line[7]
         pdf.listing(cols, rows, bold_last=True)
         pdf.ln(1)
-        notes = [L["amort_note"]]
+        notes = [L["amort_note"]] + ([L["out_note"]] if out else [])
         if r["pre_start"]:
             notes.append(L["amort_start_note"].format(y=r["amort_start"]))
         if any(not a["cls"] for a in r["assets"]):

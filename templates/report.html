@@ -87,14 +87,15 @@ tr.sub td { font-weight:bold; border-top:.3mm solid #000; } tr.big td { font-wei
 {% if r.assets %}
 <table class="list stack">
   <tr class="hd"><th>{{ L.a_bought }}</th><th>{{ L.a_item }}</th><th>{{ L.a_class }}</th><th class="n">{{ L.a_rate }}</th><th class="n">{{ L.a_cost }}</th>
-    <th class="n">{{ L.a_open }}</th><th class="n">{{ L.a_amort }}</th><th class="n">{{ L.a_close }}</th></tr>
-  {% for a in r.assets %}<tr><td data-l="{{ L.a_bought }}">{{ a.bought|dch }}</td><td class="w" data-l="{{ L.a_item }}">{{ a.number }} {{ a.item }}</td><td data-l="{{ L.a_class }}">{{ AC.get(a.cls) or '°' }}</td>
+    <th class="n">{{ L.a_open }}</th><th class="n">{{ L.a_amort }}</th>{% if r.disposals %}<th class="n">{{ L.a_out }}</th>{% endif %}<th class="n">{{ L.a_close }}</th></tr>
+  {% for a in r.assets %}<tr><td data-l="{{ L.a_bought }}">{{ a.bought|dch }}</td><td class="w" data-l="{{ L.a_item }}">{{ a.number }} {{ a.item }}{% if a.disposed %} ({{ L.out_on.format(d=a.disposed|dch, r=DC[a.disposal]) }}){% endif %}</td><td data-l="{{ L.a_class }}">{{ AC.get(a.cls) or '°' }}</td>
     <td class="n" data-l="{{ L.a_rate }}">{{ '%d %%'|format(a.rate * 100) if a.rate else '–' }}</td><td class="n" data-l="{{ L.a_cost }}">{{ a.cost|chf }}</td>
-    <td class="n" data-l="{{ L.a_open }}">{{ a.open|chf }}</td><td class="n" data-l="{{ L.a_amort }}">{{ a.amort|chf }}</td><td class="n" data-l="{{ L.a_close }}">{{ a.close|chf }}</td></tr>{% endfor %}
+    <td class="n" data-l="{{ L.a_open }}">{{ a.open|chf }}</td><td class="n" data-l="{{ L.a_amort }}">{{ a.amort|chf }}</td>{% if r.disposals %}<td class="n" data-l="{{ L.a_out }}">{{ a.written_off|chf }}</td>{% endif %}<td class="n" data-l="{{ L.a_close }}">{{ a.close|chf }}</td></tr>{% endfor %}
   <tr class="sub"><td colspan="5" class="w">{{ L.total }}</td><td class="n" data-l="{{ L.a_open }}">{{ r.assets|sum(attribute='open')|chf }}</td>
-    <td class="n" data-l="{{ L.a_amort }}">{{ r.amort|chf }}</td><td class="n w" data-l="{{ L.a_close }}">{{ r.equipment|chf }}</td></tr>
+    <td class="n" data-l="{{ L.a_amort }}">{{ r.amort|chf }}</td>{% if r.disposals %}<td class="n" data-l="{{ L.a_out }}">{{ r.disposals|chf }}</td>{% endif %}<td class="n w" data-l="{{ L.a_close }}">{{ r.equipment|chf }}</td></tr>
 </table>
 <p class="muted">{{ L.amort_note }}
+  {% if r.disposals %}<br>{{ L.out_note }}{% endif %}
   {% if r.pre_start %}<br>{{ L.amort_start_note.format(y=r.amort_start) }}{% endif %}
   {% if r.assets|rejectattr('cls')|list %}<br>{{ L.amort_none }}{% endif %}</p>
 {% else %}<p>{{ L.no_assets }}</p>{% endif %}

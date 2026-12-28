@@ -80,6 +80,7 @@
   </div>
   <p class="muted">En CHF, à la date du paiement.
     {% if r.amort %}L'amortissement de l'année ({{ r.amort|chf }}) n'est pas réparti par mois.{% endif %}
+    {% if r.disposals %}La valeur restante du matériel sorti ({{ r.disposals|chf }}) non plus.{% endif %}
     {% if r.invest %}Le matériel durable acheté ({{ r.invest|chf }}) n'est pas une dépense : il est à l'actif.{% endif %}</p>
   {% else %}<p class="muted">Aucun mouvement en {{ r.year }}.</p>{% endif %}
 </div>

@@ -80,6 +80,7 @@ post("/recettes/new", 400, inc_date=f"{Y}-08-01", **gain)
 post("/recettes/1", inc_date=f"{N}-01-05", **gain)
 post("/recettes/1", delete="1")
 post("/materiel", c2="outils", c1="live")
+post("/materiel/2/sortie", action="sortir", disposed=f"{Y}-12-31", disposal="casse")
 for a in ("impayee", "annuler", "emettre"):
     post(paid + "/action", action=a)
 post(paid + "/action", action="payee", paid_date=f"{N}-01-10")
@@ -110,10 +111,38 @@ post(draft + "/edit", client_id="1", title="Concert", doc_date=f"{N}-01-12")  # 
 post(draft + "/action", action="emettre")
 ok(one("SELECT COUNT(*) FROM documents WHERE status='envoyee'") == 1, "brouillon redaté puis émis")
 
+# Sortie de matériel : dans l'exercice ouvert, annulable tant qu'il n'est pas clôturé
+out = lambda code=302, **d: post("/materiel/2/sortie", code, **{**dict(action="sortir", disposed=f"{N}-01-01", disposal="casse"), **d})  # noqa: E731
+out(disposed="2999-01-01")                       # futur
+out(400, disposal="vendu")                       # raison inconnue
+post("/materiel/1/sortie", 404, action="sortir")  # un frais ordinaire
+ok(one("SELECT disposed FROM expenses WHERE id=2") is None, "sortie refusée mais enregistrée")
+ok('value="sortir"' in web.get("/frais/2").text, "sortie proposée même si l'achat est dans un exercice clôturé")
+out()
+ok(report(N)["disposals"] == 700 and report(N)["amort"] == 0 and report(N)["equipment"] == 0, "sortie dans l'exercice ouvert")
+ok(report() == before, "sortir en N a changé l'exercice clôturé")
+ok("Matériel sorti (1)" in web.get("/materiel").text and 'value="annuler"' in web.get("/frais/2").text, "pages après la sortie")
+ok("700.00" in web.get(f"/rapport?year={N}").text, "page Bilan après la sortie")
+for lg in ("fr", "de"):
+    ok(web.get(f"/rapport/bilan.pdf?year={N}&lang={lg}").data.startswith(b"%PDF-"), "PDF avec une sortie")
+    with A.app.test_request_context():
+        session["uid"] = 1
+        ok("700.00" in A.render_report(N, lg), "rapport de l'archive avec une sortie")
+inside(lambda: (A.db().execute("UPDATE settings SET value=? WHERE key='closed_year'", (str(N),)), A.db().commit()))
+out(action="annuler")
+ok(one("SELECT disposed FROM expenses WHERE id=2"), "sortie annulée dans un exercice clôturé")
+inside(lambda: (A.db().execute("UPDATE settings SET value=? WHERE key='closed_year'", (str(Y),)), A.db().commit()))
+out(action="annuler")
+ok(report(N)["disposals"] == 0 and report(N)["amort"] == 210, "amortissement repris après annulation")
+
 # Réouverture : seulement le dernier exercice clôturé
 closing("rouvrir", Y - 1, 400)
 closing("rouvrir")
 post("/frais/1", exp_date=f"{Y}-05-01", **{**cost, "amount": "120"})
 ok(report()["total_costs"] == before["total_costs"] + 20, "exercice rouvert modifiable")
+out(disposed=f"{Y}-07-01")
+post("/frais/2", 400, exp_date=f"{Y}-08-01", **{**cost, "asset_class": "live"})  # achat après la sortie
+post("/frais/2", 400, exp_date=f"{Y}-06-01", **cost)                              # redevient un frais ordinaire
+ok(report()["disposals"] == 1000 and report()["amort"] == 0 and report(N)["assets"] == [], "sortie l'année de l'achat")
 ok(web.get(f"/rapport?year={Y - 1}").text.count('value="rouvrir"') == 1, "l'année précédente reste clôturée")
 print("OK : clôture et réouverture")

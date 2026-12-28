@@ -38,6 +38,10 @@ ASSET_SHORT = {
     "de": {"live": "Live / Instrumente", "informatique": "Informatik", "mobilier": "Mobiliar", "outils": "Zubehör"},
 }
 
+# Sortie de matériel durable avant la fin de l'amortissement (sans revente)
+DISPOSALS = {"fr": {"casse": "cassé", "inutilise": "plus utilisé"},
+             "de": {"casse": "defekt", "inutilise": "nicht mehr verwendet"}}
+
 # Facture / devis (doc_print.html)
 DOC = {
     "fr": {
@@ -74,7 +78,7 @@ REPORT = {
         "s1": "1. Recettes et dépenses", "income": "Recettes encaissées", "total_income": "Total recettes",
         "costs": "Dépenses", "total_costs": "Total dépenses", "profit": "Bénéfice", "loss": "Perte",
         "of_year": "de l'exercice",
-        "detail": "Détail ligne par ligne en annexe. Mobilier et matériel durable achetés en {y} ({v} CHF) : portés à l'actif, pas dans les dépenses ; seul l'amortissement de l'année est une charge (plan d'amortissement dans le bilan).",
+        "detail": "Détail ligne par ligne en annexe. Mobilier et matériel durable achetés en {y} ({v} CHF) : portés à l'actif, pas dans les dépenses ; seuls l'amortissement de l'année et la valeur restante du matériel sorti sont des charges (plan d'amortissement dans le bilan).",
         "s2": "2. État des actifs et des passifs au", "assets": "Actifs", "bank": "Banque (compte de l'activité)",
         "equipment": "Mobilier et matériel durable", "total_assets": "Total actifs", "liabilities": "Passifs",
         "debts": "Dettes de l'activité", "capital_end": "Capital propre au 31.12.", "total_liab": "Total passifs",
@@ -88,6 +92,8 @@ REPORT = {
         "amort_none": "° sans classe d'amortissement : porté au prix d'achat, non amorti. À compléter dans le frais.",
         "a_bought": "Achat", "a_item": "Objet", "a_class": "Classe", "a_rate": "Taux", "a_cost": "Prix d'achat",
         "a_open": "Valeur 01.01", "a_amort": "Amort.", "a_close": "Valeur 31.12", "no_assets": "Aucun matériel durable.",
+        "disposals": "Matériel sorti (valeur restante)", "a_out": "Sortie", "out_on": "sorti le {d}, {r}",
+        "out_note": "Matériel sorti (cassé ou plus utilisé) : sa valeur au 01.01, ou son prix s'il est acheté dans l'année, passe entièrement en charge à la sortie ; pas d'amortissement en plus cette année-là.",
         "s3": "3. Prélèvements et apports privés", "capital_start": "Capital propre au",
         "contrib": "Apports privés", "contrib_mixed": "(dépenses et matériel payés avec l'argent privé)",
         "withdr": "Prélèvements privés", "withdr_mixed": "(recettes encaissées sur le compte privé)",
@@ -120,7 +126,7 @@ REPORT = {
         "s1": "1. Einnahmen und Ausgaben", "income": "Vereinnahmte Erträge", "total_income": "Total Einnahmen",
         "costs": "Ausgaben", "total_costs": "Total Ausgaben", "profit": "Gewinn", "loss": "Verlust",
         "of_year": "des Geschäftsjahres",
-        "detail": "Einzelaufstellung im Anhang. Mobiliar und langlebiges Material gekauft {y} ({v} CHF): aktiviert, nicht in den Ausgaben; nur die Abschreibung des Jahres ist Aufwand (Abschreibungsplan in der Bilanz).",
+        "detail": "Einzelaufstellung im Anhang. Mobiliar und langlebiges Material gekauft {y} ({v} CHF): aktiviert, nicht in den Ausgaben; nur die Abschreibung des Jahres und der Restwert von ausgeschiedenem Material sind Aufwand (Abschreibungsplan in der Bilanz).",
         "s2": "2. Aufstellung über Aktiven und Passiven per", "assets": "Aktiven", "bank": "Bank (Geschäftskonto)",
         "equipment": "Mobiliar und langlebiges Material", "total_assets": "Total Aktiven", "liabilities": "Passiven",
         "debts": "Geschäftsschulden", "capital_end": "Eigenkapital per 31.12.", "total_liab": "Total Passiven",
@@ -134,6 +140,8 @@ REPORT = {
         "amort_none": "° ohne Abschreibungsklasse: zum Anschaffungswert, nicht abgeschrieben. In der Ausgabe ergänzen.",
         "a_bought": "Kauf", "a_item": "Gegenstand", "a_class": "Klasse", "a_rate": "Satz", "a_cost": "Anschaffung",
         "a_open": "Wert 01.01.", "a_amort": "Abschr.", "a_close": "Wert 31.12.", "no_assets": "Kein langlebiges Material.",
+        "disposals": "Ausgeschiedenes Material (Restwert)", "a_out": "Abgang", "out_on": "ausgeschieden am {d}, {r}",
+        "out_note": "Ausgeschiedenes Material (defekt oder nicht mehr verwendet): Der Wert per 01.01., oder der Kaufpreis bei Kauf im selben Jahr, wird beim Abgang ganz als Aufwand verbucht; keine zusätzliche Abschreibung in diesem Jahr.",
         "s3": "3. Privatbezüge und Privateinlagen", "capital_start": "Eigenkapital per",
         "contrib": "Privateinlagen", "contrib_mixed": "(Ausgaben und Material mit privatem Geld bezahlt)",
         "withdr": "Privatbezüge", "withdr_mixed": "(Einnahmen auf dem Privatkonto eingegangen)",

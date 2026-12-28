@@ -29,4 +29,25 @@
   </p>{% endif %}
   </fieldset>
 </form>
+{% if asset %}
+<form method="post" action="{{ url_for('asset_disposal', eid=asset.id) }}" class="card" id="sortie"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if asset.disposed %}
+  <h3>Sorti le {{ asset.disposed|dch }} ({{ DISPOSALS[asset.disposal] }})</h3>
+  <p>{{ book|chf }} CHF passés en charge en {{ asset.disposed[:4] }}.</p>
+  {% if disposal_closed %}<p class="muted">Exercice {{ asset.disposed[:4] }} clôturé : la sortie ne change plus.</p>
+  {% else %}<p><button class="light" name="action" value="annuler">Annuler la sortie</button></p>{% endif %}
+  {% else %}
+  <h3>Cassé ou plus utilisé ?</h3>
+  <p>L'amortissement s'arrête et la valeur restante passe en charge l'année de la sortie
+    ({{ book|chf }} CHF pour une sortie en {{ today[:4] }}).</p>
+  <div class="row">
+    <div><label for="disposed">Date de sortie</label><input type="date" id="disposed" name="disposed" required min="{{ asset.exp_date }}" max="{{ today }}" value="{{ today }}"></div>
+    <div><label for="disposal">Raison</label><select id="disposal" name="disposal">{% for k, v in DISPOSALS.items() %}<option value="{{ k }}">{{ v|capitalize }}</option>{% endfor %}</select></div>
+  </div>
+  <p class="muted">Seulement pour un objet qui ne vaut plus rien. Vendu, ou gardé pour un usage privé alors qu'il a encore
+    de la valeur : cette valeur est imposable, l'app ne la calcule pas.</p>
+  <p><button name="action" value="sortir">Sortir du matériel</button></p>
+  {% endif %}
+</form>
+{% endif %}
 {% endblock %}
