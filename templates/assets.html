@@ -5,20 +5,33 @@
   <p class="muted">Choisis la classe de chaque objet : l'app calcule l'amortissement de chaque année (taux AFC sur la
     valeur restante) et le reporte au bilan et au compte de résultat. Premier exercice amorti : <b>{{ start }}</b>
     (<a href="{{ url_for('settings_page') }}">Réglages</a>).</p>
-  <h3>Matériel durable ({{ assets|length }})</h3>
-  {% if assets %}
+  {% set used = assets|selectattr('disposed', 'none')|list %}{% set gone = assets|rejectattr('disposed', 'none')|list %}
+  <h3>Matériel durable ({{ used|length }})</h3>
+  {% if used %}
   <table class="stack">
   <tr class="hd"><th>N°</th><th>Achat</th><th>Description</th><th class="n">Prix</th><th>Classe d'amortissement</th>
     <th class="n">Amort. {{ year }}</th><th class="n">Valeur 31.12.{{ year }}</th></tr>
-  {% for e in assets %}{% set p = plan.get(e.id) %}
+  {% for e in used %}{% set p = plan.get(e.id) %}
   <tr><td data-l="N°"><a href="{{ url_for('expense_edit', eid=e.id) }}">{{ e.number }}</a></td><td data-l="Achat">{{ e.exp_date|dch }}</td>
-    <td class="w" data-l="Description">{{ e.description }}</td><td class="n w" data-l="Prix">{{ e.amount|chf }}</td>
-    <td class="w" data-l="Classe d'amortissement"><select name="c{{ e.id }}">{% if not e.asset_class %}<option value="">° à classer</option>{% endif %}
+    <td class="w" data-l="Description">{{ e.description }}<br><a href="{{ url_for('expense_edit', eid=e.id) }}#sortie"><small>Cassé ou plus utilisé ?</small></a></td><td class="n w" data-l="Prix">{{ e.amount|chf }}</td>
+    <td class="w" data-l="Classe d'amortissement"><select name="c{{ e.id }}" {{ 'disabled title="Exercice clôturé"'|safe if e.id in closed }}>{% if not e.asset_class %}<option value="">° à classer</option>{% endif %}
       {% for k, v in ASSET_CLASSES.items() %}<option value="{{ k }}" {{ 'selected' if e.asset_class == k }}>{{ v }} — {{ (ASSET_RATES[k] * 100)|round|int }} %</option>{% endfor %}</select></td>
     <td class="n" data-l="Amort. {{ year }}">{{ p.amort|chf if p else '' }}</td><td class="n" data-l="Valeur 31.12.{{ year }}">{{ p.close|chf if p else '' }}</td></tr>
   {% endfor %}
   </table>
   {% else %}<p class="muted">Aucun frais en « Mobilier et matériel durable ».</p>{% endif %}
+
+  {% if gone %}
+  <h3>Matériel sorti ({{ gone|length }})</h3>
+  <table class="stack">
+  <tr class="hd"><th>N°</th><th>Achat</th><th>Description</th><th class="n">Prix</th><th>Sorti le</th><th>Raison</th></tr>
+  {% for e in gone %}
+  <tr><td data-l="N°"><a href="{{ url_for('expense_edit', eid=e.id) }}#sortie">{{ e.number }}</a></td><td data-l="Achat">{{ e.exp_date|dch }}</td>
+    <td class="w" data-l="Description">{{ e.description }}</td><td class="n" data-l="Prix">{{ e.amount|chf }}</td>
+    <td data-l="Sorti le">{{ e.disposed|dch }}</td><td data-l="Raison">{{ DISPOSALS[e.disposal] }}</td></tr>
+  {% endfor %}
+  </table>
+  {% endif %}
 
   <h3>Achats encore comptés en frais (depuis {{ start }})</h3>
   {% if others %}
@@ -30,7 +43,7 @@
   {% for e in others %}
   <tr><td data-l="N°"><a href="{{ url_for('expense_edit', eid=e.id) }}">{{ e.number }}</a></td><td data-l="Achat">{{ e.exp_date|dch }}</td>
     <td class="w" data-l="Description">{{ e.description }}</td><td data-l="Catégorie">{{ EXPENSE_CATS.get(e.category, e.category) }}</td><td class="n" data-l="Montant">{{ e.amount|chf }}</td>
-    <td class="w" data-l="Amortir comme"><select name="c{{ e.id }}"><option value="">— reste en frais</option>
+    <td class="w" data-l="Amortir comme"><select name="c{{ e.id }}" {{ 'disabled title="Exercice clôturé"'|safe if e.id in closed }}><option value="">— reste en frais</option>
       {% for k, v in ASSET_CLASSES.items() %}<option value="{{ k }}">{{ v }} — {{ (ASSET_RATES[k] * 100)|round|int }} %</option>{% endfor %}</select></td></tr>
   {% endfor %}
   </table>

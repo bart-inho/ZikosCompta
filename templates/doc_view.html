@@ -19,11 +19,13 @@
   </table>
 </div>
 
+{% if doc_closed or paid_closed %}<p class="muted">Exercice {{ (d.doc_date if doc_closed else d.paid_date)[:4] }} clôturé : pour modifier cette facture, rouvre-le dans <a href="{{ url_for('report', year=(d.doc_date if doc_closed else d.paid_date)[:4]) }}">Bilan</a>.
+  {% if d.status == 'envoyee' %}Tu peux toujours l'encaisser.{% endif %}</p>{% endif %}
 <div class="actions">
   <a class="btn" href="{{ url_for('doc_pdf', did=d.id) }}" data-share hidden>📤 Partager le PDF</a>
   <a class="btn" href="{{ url_for('doc_pdf', did=d.id) }}" download>⬇ Télécharger le PDF</a>
   <a class="btn light" target="_blank" href="{{ url_for('doc_print', did=d.id) }}">🖨 Aperçu / imprimer</a>
-  {% if d.status not in ('payee',) %}<a class="btn light" href="{{ url_for('doc_edit', did=d.id) }}">✏ {{ 'Corriger cette facture' if d.kind == 'facture' and d.status != 'brouillon' else 'Modifier' }}</a>{% endif %}
+  {% if d.status not in ('payee',) and not doc_closed %}<a class="btn light" href="{{ url_for('doc_edit', did=d.id) }}">✏ {{ 'Corriger cette facture' if d.kind == 'facture' and d.status != 'brouillon' else 'Modifier' }}</a>{% endif %}
 
   {% macro act(a, label, cls='') %}<form method="post" action="{{ url_for('doc_action', did=d.id) }}" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="action" value="{{ a }}"><button class="{{ cls }}">{{ label }}</button></form>{% endmacro %}
@@ -37,15 +39,15 @@
       <input type="hidden" name="action" value="payee">
       <div><label>Payée le</label><input type="date" name="paid_date" value="{{ today }}"></div>
       <button class="ok">✔ Marquer payée → compta</button></form>
-    {{ act('annuler', 'Annuler la facture', 'danger') }}
+    {% if not doc_closed %}{{ act('annuler', 'Annuler la facture', 'danger') }}{% endif %}
   {% endif %}
-  {% if d.kind == 'facture' and d.status == 'annulee' %}
+  {% if d.kind == 'facture' and d.status == 'annulee' and not doc_closed %}
     {{ act('reactiver', '↺ Réactiver la facture', 'ok') }}
     <form method="post" action="{{ url_for('doc_action', did=d.id) }}" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="action" value="supprimer">
       <button class="danger" data-confirm="Supprimer définitivement la facture {{ d.number or '' }} ? Si elle a été envoyée au client, mieux vaut la garder (archives 10 ans).">Supprimer la facture</button></form>
   {% endif %}
-  {% if d.kind == 'facture' and d.status == 'payee' %}{{ act('impayee', 'Annuler le paiement', 'light') }}{% endif %}
+  {% if d.kind == 'facture' and d.status == 'payee' and not paid_closed %}{{ act('impayee', 'Annuler le paiement', 'light') }}{% endif %}
   {% if d.kind == 'devis' and d.status in ('envoye', 'brouillon', 'accepte') %}
     <form method="post" action="{{ url_for('doc_action', did=d.id) }}" class="inline actions" style="margin:0"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="action" value="to_facture">

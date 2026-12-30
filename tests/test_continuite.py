@@ -33,9 +33,13 @@ def setup(mode, bank_rows):
                                 ("B-3", "2026-02-01", "investissement", 2398.70, "informatique"),
                                 ("B-4", "2026-09-01", "investissement", 3.00, "outils"),       # petit reste < 1 CHF
                                 ("B-5", "2027-01-15", "investissement", 1500, "mobilier"),
+                                ("B-8", "2026-05-01", "investissement", 1000, "live"),         # sorti en 2028
+                                ("B-9", "2026-05-01", "investissement", 400, None),            # sorti l'année d'achat, sans classe
                                 ("B-6", "2026-04-01", "repas", 50, None), ("B-7", "2027-04-01", "local", 1300, None)]:
         con.execute("INSERT INTO expenses (number, exp_date, description, category, amount, asset_class) VALUES (?,?,?,?,?,?)",
                     (n, d, n, cat, amt, cls))
+    con.execute("UPDATE expenses SET disposed='2028-03-01', disposal='casse' WHERE number='B-8'")
+    con.execute("UPDATE expenses SET disposed='2026-12-31', disposal='inutilise' WHERE number='B-9'")
     for y, o, c in bank_rows:
         con.execute("INSERT INTO years (year, opening_bank, closing_bank) VALUES (?,?,?)", (y, o, c))
     con.commit()
@@ -47,7 +51,7 @@ def check(label):
         r = A.report_data(y)
         ok(r["total_assets"], r["capital_end"], f"{label} {y} actifs = passifs")
         ok(r["result"], r["total_income"] - r["total_costs"], f"{label} {y} résultat")
-        ok(sum(a["open"] for a in r["assets"]) + r["invest"] - r["amort"], r["equipment"], f"{label} {y} matériel")
+        ok(sum(a["open"] for a in r["assets"]) + r["invest"] - r["amort"] - r["disposals"], r["equipment"], f"{label} {y} matériel")
         months = A.monthly(r)
         ok(sum(m["income"] for m in months), r["total_income"], f"{label} {y} recettes par mois")
         ok(sum(m["costs"] for m in months), r["cash_costs"], f"{label} {y} dépenses par mois")
@@ -68,6 +72,11 @@ def check(label):
     ok(total["B-3"], 2398.70, f"{label} B-3 amorti en entier")
     ok(total["B-4"], 3.00, f"{label} B-4 amorti en entier")
     ok(total["B-2"], 0.0, f"{label} B-2 sans classe : pas amorti")
+    # sortie : valeur restante en charge l'année de la sortie, sans amortissement en plus, puis plus rien
+    ok(total["B-8"], 300 + 210, f"{label} B-8 amorti jusqu'à la sortie")
+    ok(A.report_data(2028)["disposals"], 490, f"{label} B-8 sorti")
+    ok(A.report_data(2026)["disposals"], 400, f"{label} B-9 sorti l'année d'achat")
+    ok(any(a["number"] in ("B-8", "B-9") for a in A.depreciation_plan(2029)), False, f"{label} objets sortis hors du plan")
     ok(A.report_data(2025)["amort"], 0.0, f"{label} rien d'amorti avant le 1er exercice amorti")
 
 

@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>{{ 'Frais ' ~ e.number if e and e.id else 'Nouveau frais' }}</h1>
+{% if closed %}<div class="flash" role="status">{{ closed }}</div>{% endif %}
 <form method="post" enctype="multipart/form-data" class="card"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <fieldset {{ 'disabled' if closed }}>
   <div class="row">
     <div><label>Date</label><input type="date" name="exp_date" required value="{{ e.exp_date if e else today }}"></div>
     <div><label>Montant CHF</label><input type="number" step="0.01" name="amount" required value="{{ e.amount if e }}" autofocus></div>
@@ -20,10 +22,32 @@
   <p class="muted">Le fichier est copié dans <code>justificatifs/AAAA/MM/</code>. « Mobilier et matériel durable » va au bilan (actif) et non dans les charges :
     chaque année, une part (taux ci-dessus, sur la valeur restante) passe en charge comme amortissement.
     Une commission retenue sur un décompte (SUISA, plateforme) se saisit avec la recette, pas ici.</p>
-  <p class="actions">
+  {% if not closed %}<p class="actions">
     <button>Enregistrer</button>
     {% if not (e and e.id) %}<button name="again" value="1" class="light">Enregistrer + nouveau</button>{% endif %}
     {% if e and e.id %}<button name="delete" value="1" class="danger" formnovalidate data-confirm="Supprimer ce frais ?">Supprimer</button>{% endif %}
-  </p>
+  </p>{% endif %}
+  </fieldset>
 </form>
+{% if asset %}
+<form method="post" action="{{ url_for('asset_disposal', eid=asset.id) }}" class="card" id="sortie"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if asset.disposed %}
+  <h3>Sorti le {{ asset.disposed|dch }} ({{ DISPOSALS[asset.disposal] }})</h3>
+  <p>{{ book|chf }} CHF passés en charge en {{ asset.disposed[:4] }}.</p>
+  {% if disposal_closed %}<p class="muted">Exercice {{ asset.disposed[:4] }} clôturé : la sortie ne change plus.</p>
+  {% else %}<p><button class="light" name="action" value="annuler">Annuler la sortie</button></p>{% endif %}
+  {% else %}
+  <h3>Cassé ou plus utilisé ?</h3>
+  <p>L'amortissement s'arrête et la valeur restante passe en charge l'année de la sortie
+    ({{ book|chf }} CHF pour une sortie en {{ today[:4] }}).</p>
+  <div class="row">
+    <div><label for="disposed">Date de sortie</label><input type="date" id="disposed" name="disposed" required min="{{ asset.exp_date }}" max="{{ today }}" value="{{ today }}"></div>
+    <div><label for="disposal">Raison</label><select id="disposal" name="disposal">{% for k, v in DISPOSALS.items() %}<option value="{{ k }}">{{ v|capitalize }}</option>{% endfor %}</select></div>
+  </div>
+  <p class="muted">Seulement pour un objet qui ne vaut plus rien. Vendu, ou gardé pour un usage privé alors qu'il a encore
+    de la valeur : cette valeur est imposable, l'app ne la calcule pas.</p>
+  <p><button name="action" value="sortir">Sortir du matériel</button></p>
+  {% endif %}
+</form>
+{% endif %}
 {% endblock %}

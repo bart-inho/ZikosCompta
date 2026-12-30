@@ -227,3 +227,5 @@ i.inc, .hbar.inc i { background:var(--accent); } i.cost, .hbar.cost i { backgrou
   .btn.dl { padding:18px; }
   .chart .m { font-size:.62rem; } .chart { gap:6px; }
 }
+fieldset { border:0; padding:0; margin:0; min-width:0; }
+fieldset:disabled :is(input,select), select:disabled { opacity:.6; cursor:not-allowed; }
