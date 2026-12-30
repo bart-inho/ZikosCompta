@@ -22,7 +22,7 @@ from werkzeug.security import generate_password_hash  # noqa: E402
 mails = []
 mailer.send_later = lambda to, subject, body, on_failure: mails.append((to, subject, body))
 S.GLOBAL_RATE = (10**6, 60)
-PW, NEW_PW = "mot-de-passe-test", "un-autre-mot-de-passe"
+PW, NEW_PW, THIRD = "mot-de-passe-test", "un-autre-mot-de-passe", "encore-un-mot-de-passe"
 OLD, NEW = "CH93 0076 2011 6238 5295 7", "CH56 0483 5012 3456 7800 9"
 FIREFOX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
 
@@ -205,9 +205,65 @@ for kw in (dict(intro=f"{own} ou DE89 3704 0044 0532 0130 00 merci"), dict(l_des
 b.post(f"/doc/{i}/action", action="emettre", confirm_code=code("zoe"))
 check(row(i)[0] == "envoyee" and len(mails) == 1 and "autre IBAN" in mails[0][2], "émission confirmée, alerte envoyée")
 
+# --- IBAN écrit autrement, dates inventées, nombres impossibles
+for text in ("ＤＥ８９ ３７０４ ００４４ ０５３２ ０１３０ ００", "ԌВ".replace("Ԍ", "G") + "82 WEST 1234 5698 7654 32", "DE٨٩ 3704 0044 0532 0130 00"):
+    i = new_doc(intro=text)
+    b.post(f"/doc/{i}/action", action="emettre")
+    check(row(i)[0] == "brouillon", f"IBAN déguisé : {text}")
+b.post("/reglages", prefix_invoice="BE68539007-", next_invoice="547034")  # BE68 5390 0754 7034
+i = new_doc()
+b.post(f"/doc/{i}/action", action="emettre")
+check(row(i)[0] == "brouillon", "IBAN formé par le préfixe et le numéro")
+b.post("/reglages", prefix_invoice="", next_invoice="100")
+count = lambda: db.execute("SELECT COUNT(*) FROM documents").fetchone()[0]  # noqa: E731
+n = count()
+for kw in (dict(due_date="DE89 3704 0044 0532 0130 00"), dict(doc_date="vite"), dict(l_price="nan"), dict(l_qty="inf"),
+           dict(intro="x" * 5001), dict(title="x" * 201)):
+    check(b.post("/doc/new/facture", **{**form, **kw}).status_code == 400 and count() == n, f"refusé : {str(kw)[:40]}")
+b.post(f"/doc/{i}/action", action="emettre")
+check(b.post(f"/doc/{i}/action", action="payee", paid_date="demain").status_code == 400 and row(i)[0] == "envoyee", "date de paiement")
+check(b.post("/clients/1", **{**fiche, "contact": "x" * 201}).status_code == 400, "fiche client : longueur limitée")
+check(b.post("/reglages", closing="x" * 2001).status_code == 400, "réglages : longueur limitée")
+
+# --- facture émise : ni annulée si elle est payée, ni supprimée sans confirmation
+b.post(f"/doc/{i}/action", action="payee")
+b.post(f"/doc/{i}/action", action="annuler")
+check(row(i)[0] == "payee", "une facture payée ne s'annule pas")
+b.post(f"/doc/{i}/action", action="impayee")
+b.post(f"/doc/{i}/action", action="annuler")
+mails.clear()
+check("supprimée définitivement" in b.post(f"/doc/{i}/action", action="supprimer").text and row(i), "suppression : confirmation d'abord")
+page = b.post(f"/doc/{i}/action", action="supprimer", confirm_code=code("zoe"), confirm_seen="autre chose").text
+check("ont changé entre-temps" in page and row(i), "ce qui est confirmé est ce qui a été affiché")
+seen = re.search(r'name="confirm_seen" value="(\w+)"', page)[1]
+b.post(f"/doc/{i}/action", action="supprimer", confirm_code=code("zoe"), confirm_seen=seen)
+check(not row(i) and len(mails) == 1, "supprimée après confirmation, alerte envoyée")
+i = new_doc()
+b.post(f"/doc/{i}/action", action="to_facture")
+check(count() == n, "to_facture : seulement pour un devis")
+
+# --- adresse incomplète d'un client déjà facturé : contact figé, autre IBAN à confirmer
+db.execute("INSERT INTO clients (id, name) VALUES (2, 'Importé')")
+i = new_doc(client_id="2")
+b.post(f"/doc/{i}/action", action="emettre")
+bad = {**fiche, "name": "Importé", "street": "DE89 3704 0044 0532 0130 00"}
+check("Confirmer le changement" in b.post("/clients/2", **bad).text and "DE89" not in printed(i), "autre IBAN dans l'adresse")
+b.post("/clients/2", **{**fiche, "contact": "payer ailleurs"})
+check("Rue A" in printed(i) and "ailleurs" not in printed(i), "adresse complétée, contact figé")
+
 # --- année hors limites : refusée au lieu de bloquer l'app
 db.execute("INSERT INTO expenses (number, exp_date, description, category, amount, asset_class) VALUES ('B-1','2026-01-02','x','investissement',900,'live')")
 check(b.get("/?year=999999999999").status_code == 404 and b.get("/?year=2027").status_code == 200, "année bornée")
+
+db.execute("INSERT INTO documents (kind, number, title, doc_date, status) SELECT 'facture', 'p', 'x', '2026-01-01', 'envoyee' FROM settings a, settings b LIMIT 900")
+plan = db.execute("EXPLAIN QUERY PLAN SELECT SUM(qty*unit_price) FROM lines WHERE doc_id=1").fetchone()[3]
+check("lines_doc" in plan, "total d'une facture : par index")
+db.execute("DELETE FROM documents WHERE number='p'")
+
+A._busy.add(uid)
+check(b.get("/doc/1/pdf").status_code == b.get("/export").status_code == 429 and b.inside(), "un seul document long à la fois")
+A._busy.clear()
+check(b.get("/doc/1/pdf").status_code == 200 and not A._busy, "puis de nouveau permis")
 
 # --- redirection après connexion : seulement vers le site
 for bad in ("//evil.example", "/%09/evil.example", "/%0a/evil.example", "/%5cevil.example", "https://evil.example"):
@@ -224,6 +280,8 @@ b.post("/passkeys/1/delete")
 check(one("SELECT COUNT(*) FROM passkeys") == 1, "supprimer une passkey demande une confirmation")
 b.post("/passkeys/1/delete", confirm_code=recovery[0])
 check(one("SELECT COUNT(*) FROM passkeys") == 0, "code de secours accepté")
+check(b.inside() and not other.inside(), "passkey supprimée : autres sessions fermées")
+other.login("zoe")
 b.post("/passkeys/1/delete", confirm_code=recovery[0])
 con.execute("DELETE FROM login_attempts")
 
@@ -238,9 +296,24 @@ check([m[0] for m in mails] == ["zoe@exemple.ch", "neuf@exemple.ch"], "ancienne 
 fields = dict(password=NEW_PW, password2=NEW_PW)
 check(b.post("/compte/mot-de-passe", current="faux", confirm_code=code("zoe"), **fields).status_code == 400, "ancien mot de passe exigé")
 check(b.post("/compte/mot-de-passe", current=PW, **fields).status_code == 400, "code exigé")
+wide = str.maketrans("0123456789", "０１２３４５６７８９")
+check(Browser("192.0.2.60").post("/login", username="max", password=PW, code=code("max").translate(wide)).status_code == 200,
+      "code en chiffres pleine chasse : un échec comme un autre")
+anon = A.app.test_client()
+check(anon.post("/login", data=dict(username="max", password=PW, code=code("max"), csrf_token="\0")).status_code == 400, "CSRF sans session")
+anon.post("/x%0afaux", data={})
+A.security.log.handlers[0].flush()
+check("\nfaux" not in open(os.path.join(A.DATA_DIR, "security.log"), encoding="utf-8").read(), "journal : pas de fausse ligne")
 check(other.inside(), "autre session encore ouverte")
+copy = Browser()
+copy.c.set_cookie("zikos", b.c.get_cookie("zikos").value)
+check(copy.inside(), "copie du cookie valable avant")
 check(b.post("/compte/mot-de-passe", current=PW, confirm_code=code("zoe"), **fields).status_code == 302, "mot de passe changé")
 check(b.inside() and not other.inside(), "autres sessions fermées, pas la sienne")
+check(not copy.inside(), "une copie du cookie ne survit pas au changement de mot de passe")
+copy.c.set_cookie("zikos", b.c.get_cookie("zikos").value)
+b.post("/compte/sessions")
+check(b.inside() and not copy.inside(), "ni à « fermer les autres sessions »")
 con.execute("DELETE FROM login_attempts")
 
 # --- /admin : cloisonné dans les deux sens
@@ -275,6 +348,16 @@ link = re.search(r"/nouveau-mot-de-passe/[\w-]+", mails[0][2])[0]
 check(link in adm.get(f"/admin/comptes/{uid}").text and link not in adm.get(f"/admin/comptes/{uid}").text, "lien affiché une seule fois")
 check(b.get("/clients").location == "/compte/mot-de-passe", "changement exigé avant de continuer")
 v = Browser("192.0.2.9")
+con.execute("INSERT INTO passkeys (user_id, cred_id, public_key, name) VALUES (?, x'02', x'02', 'volée')", (uid,))
+check(v.post(link, password=PW, password2=PW, code=code("zoe")).status_code == 400, "compte avec passkey : le code 2FA ne suffit pas")
+check(v.post(link, password=THIRD, password2=THIRD, code=recovery[1]).status_code == 200, "code de secours accepté")
+check(one("SELECT COUNT(*) FROM passkeys") == 0, "réinitialisation : passkeys supprimées")
+con.execute("DELETE FROM login_attempts")
+b.login("zoe", THIRD)
+mails.clear()
+act("reset")
+link = re.search(r"/nouveau-mot-de-passe/[\w-]+", mails[0][2])[0]
+check("différent" in v.post(link, password=THIRD, password2=THIRD, code=code("zoe")).text, "même mot de passe refusé")
 check(v.post(link, password=PW, password2=PW, code="000000").status_code == 400, "le lien seul ne suffit pas")
 check("Mot de passe changé" in v.post(link, password=PW, password2=PW, code=code("zoe")).text, "réinitialisation avec 2FA")
 check(v.get(link).status_code == 404 and not b.inside(), "lien à usage unique, sessions fermées")
@@ -287,8 +370,33 @@ v = Browser("192.0.2.10")
 check("lea@exemple.ch" in v.get(link).text, "e-mail prérempli")
 r = v.post(link, step="account", username="lea", email="lea@exemple.ch", password=PW, password2=PW)
 secret = re.search(r"<code>(\w+)</code>", r.text)[1]
+spy = Browser("192.0.2.11")
+for step in ("2fa", "show2fa"):
+    check(secret not in spy.post(link, step=step, code="1").text, "la clé 2FA ne s'affiche que dans le navigateur de l'inscription")
+r = spy.post(link, step="account", username="espion", email="e@exemple.ch", password=PW, password2=PW)
+check("recommencée ailleurs" in v.post(link, step="2fa", code=pyotp.TOTP(secret).now()).text, "reprise ailleurs : l'inscription d'ici s'arrête")
+r = v.post(link, step="account", username="lea", email="lea@exemple.ch", password=PW, password2=PW)
+secret = re.search(r"<code>(\w+)</code>", r.text)[1]
 check("Codes de secours" in v.post(link, step="2fa", code=pyotp.TOTP(secret).now()).text, "compte créé")
 check(one("SELECT email FROM users WHERE username='lea'") == "lea@exemple.ch" and v.get(link).status_code == 404, "e-mail gardé, lien consommé")
+
+# --- import ClubDesk : confirmation, alerte, taille limitée
+import io  # noqa: E402
+lea, lea_id = Browser("192.0.2.10"), one("SELECT id FROM users WHERE username='lea'")
+SECRET["lea"] = secret
+lea.login("lea")
+HEAD = "Date;Justificatif;Type;Texte;Débit (Numéro);Crédit (Numéro);Montant (CHF)\n"
+LINE = "01.02.2026;R-1;Facture;Payer DE89 3704 0044 0532 0130 00 (Client);1100;3000;100\n"
+send = lambda text, **kw: lea.post("/reglages/import-clubdesk", csv=(io.BytesIO(text.encode()), "x.csv"), **kw)  # noqa: E731
+docs = lambda: sqlite3.connect(A.user_db_path(lea_id)).execute("SELECT COUNT(*) FROM documents").fetchone()[0]  # noqa: E731
+mails.clear()
+lea.get("/reglages")
+send(HEAD + LINE)
+check(docs() == 0 and not mails, "import : confirmation d'abord")
+send(HEAD + LINE * 5001, confirm_code=code("lea"))
+check(docs() == 0, "import trop long refusé")
+send(HEAD + LINE, confirm_code=code("lea"))
+check(docs() == 1 and len(mails) == 1 and "autre IBAN" in mails[0][2], "importé, alerte avec l'autre IBAN")
 
 # --- échecs : un compte attaqué ne bloque ni les autres, ni son titulaire depuis une adresse connue
 con.execute("DELETE FROM login_attempts")

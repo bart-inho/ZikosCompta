@@ -1,14 +1,18 @@
 """ZikosCompta - compta simple pour musicien indépendant.
 Lancer : python zikos.py  (ouvre le navigateur ; voir README.md)
 """
+import functools
 import hmac
 import io
 import json
+import math
 import os
 import re
+import secrets
 import sqlite3
 import tempfile
 import time
+import unicodedata
 import zipfile
 from datetime import date, datetime, timedelta
 
@@ -60,6 +64,7 @@ CREATE TABLE IF NOT EXISTS documents (
 CREATE TABLE IF NOT EXISTS lines (
   id INTEGER PRIMARY KEY, doc_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
   pos INTEGER, description TEXT, qty REAL, unit_price REAL, category TEXT DEFAULT 'prestation');
+CREATE INDEX IF NOT EXISTS lines_doc ON lines (doc_id);
 -- Recettes sans facture émise : le payeur envoie un décompte (SUISA, plateforme de cours, cachet…).
 -- gross = montant brut, fee = commission retenue par le payeur (comptée en frais), versé = gross - fee.
 CREATE TABLE IF NOT EXISTS incomes (
@@ -179,6 +184,9 @@ def create_account(con, name, pw_hash, totp_secret, recovery_hashed, invite_hash
         con.rollback()
         raise ValueError("Ce nom est déjà pris.")
     uid = cur.lastrowid
+    # SQLite redonne le numéro d'un compte supprimé : rien de l'ancien ne doit rester
+    for t in ("passkeys", "sessions", "resets", "events"):
+        con.execute(f"DELETE FROM {t} WHERE user_id=?", (uid,))
     if invite_hash:
         used = con.execute("UPDATE invites SET used_at=?, used_by=? WHERE token_hash=? AND used_at IS NULL AND expires>?",
                            (int(time.time()), uid, invite_hash, int(time.time()))).rowcount
@@ -188,7 +196,8 @@ def create_account(con, name, pw_hash, totp_secret, recovery_hashed, invite_hash
     # Un identifiant ne doit jamais retomber sur les données d'un autre compte
     if os.path.exists(user_db_path(uid)):
         con.rollback()
-        raise ValueError(f"{user_dir(uid)} existe déjà : déplace-le avant de créer un compte.")
+        security.log.error("Compte non créé : %s existe déjà, à déplacer", user_dir(uid))
+        raise ValueError("Compte non créé : un ancien dossier de données occupe sa place (voir data/security.log sur le serveur).")
     init_user_data(uid)
     security.event(con, "account_created", uid)
     con.commit()
@@ -210,6 +219,8 @@ def db():
         g.db = sqlite3.connect(user_db_path(uid))
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
+        if request.method == "POST":  # deux envois simultanés passent l'un après l'autre : aucun ne décide sur un état périmé
+            g.db.execute("BEGIN IMMEDIATE")
     return g.db
 
 
@@ -218,6 +229,24 @@ def auth_db():
         g.auth = sqlite3.connect(AUTH_DB)
         g.auth.row_factory = sqlite3.Row
     return g.auth
+
+
+_busy = set()  # comptes dont un document long se prépare
+
+
+def one_at_a_time(view):
+    """PDF et archives : un seul à la fois par compte, pour qu'un compte n'occupe pas tous les fils du serveur."""
+    @functools.wraps(view)
+    def wrapped(*args, **kw):
+        uid = session["uid"]
+        if uid in _busy:
+            abort(429)
+        _busy.add(uid)
+        try:
+            return view(*args, **kw)
+        finally:
+            _busy.discard(uid)
+    return wrapped
 
 
 def receipts_dir():
@@ -308,8 +337,9 @@ CLIENT_KEYS = ("name", "contact", "street", "house_no", "zip", "city", "country"
 
 def freeze_client(c):
     """À appeler juste avant de modifier une fiche client, avec l'ancienne fiche : ses factures déjà émises la gardent.
-    Adresse incomplète (client importé) : les champs vides ne sont pas figés, on peut encore les compléter."""
-    now = {k: c[k] or "" for k in CLIENT_KEYS if c[k] or (c["zip"] and c["city"])}
+    Adresse incomplète (client importé) : ses champs vides ne sont pas figés, on peut encore les compléter.
+    Le contact l'est toujours : c'est un texte libre, il n'est pas nécessaire à l'adresse."""
+    now = {k: c[k] or "" for k in CLIENT_KEYS if c[k] or k == "contact" or (c["zip"] and c["city"])}
     for d in db().execute("SELECT id, client FROM documents WHERE client_id=? AND kind='facture' AND status!='brouillon'",
                           (c["id"],)).fetchall():
         db().execute("UPDATE documents SET client=? WHERE id=?",
@@ -340,6 +370,30 @@ def closed_problem(*dates):
     y = next((int(d[:4]) for d in dates if d and int(d[:4]) <= c), None)
     return y and (f"Exercice {y} clôturé : ses écritures ne changent plus. Utilise une date dès le 01.01.{c + 1}, "
                   "ou rouvre l'exercice dans Bilan.")
+
+
+def iso_day(v):
+    """v si c'est une vraie date AAAA-MM-JJ de 1900 à 2100, sinon ValueError (page « Requête invalide »)."""
+    day = datetime.strptime(v or "", "%Y-%m-%d").date()
+    if v != day.isoformat() or not 1900 <= day.year <= 2100:
+        raise ValueError("date")
+    return v
+
+
+def money(v):
+    """Nombre saisi ; refuse « nan » et « inf », que float() accepte et qui fausseraient tous les totaux."""
+    v = float(v or 0)
+    if not math.isfinite(v):
+        raise ValueError("montant")
+    return v
+
+
+def short(v, n=200):
+    """Texte saisi, sans espaces autour ; trop long : ValueError. Les textes sont recopiés sur chaque facture et page."""
+    v = v.strip()
+    if len(v) > n:
+        raise ValueError("texte trop long")
+    return v
 
 
 def doc_total(doc_id):
@@ -459,7 +513,16 @@ def client_edit(cid=None):
     c = db().execute("SELECT * FROM clients WHERE id=?", (cid,)).fetchone() if cid else None
     if request.method == "POST":
         f = request.form
-        vals = [f.get(k, "").strip() for k in ("name", "contact", "street", "house_no", "zip", "city", "country", "email")]
+        vals = [short(f.get(k, "")) for k in ("name", "contact", "street", "house_no", "zip", "city", "country", "email")]
+        # Adresse incomplète : ce qu'on y ajoute s'imprime aussi sur les factures déjà émises
+        if c and not security.LOCAL and not (c["zip"] and c["city"]) and (other := other_iban("\n".join(vals))) and db().execute(
+                "SELECT 1 FROM documents WHERE client_id=? AND kind='facture' AND status!='brouillon'", (cid,)).fetchone():
+            changes = [("IBAN écrit dans l'adresse du client, donc sur ses factures émises", settings()["iban"], other)]
+            problem = passkeys.confirm(auth_db(), f, changes)
+            if problem is not None:
+                return passkeys.confirm_page(url_for("client_edit", cid=cid, next=request.args.get("next")), changes, problem,
+                                             f.items(multi=True), cancel=url_for("client_edit", cid=cid))
+            alert_invoice(f"Un autre IBAN que le tien a été écrit dans l'adresse d'un client : {mask_iban(other)}.")
         if c:
             freeze_client(c)
         if cid:
@@ -503,22 +566,25 @@ def doc_edit(kind=None, did=None):
     s = settings()
     if request.method == "POST":
         f = request.form
-        fields = (f["client_id"] or None, f["title"].strip(), f["doc_date"], f.get("due_date") or None,
-                  f.get("event_date") or None, f.get("intro", ""), i18n.lang(f.get("lang")))
+        due = f.get("due_date") or None
+        fields = (f["client_id"] or None, short(f["title"]), iso_day(f["doc_date"]), due and iso_day(due),
+                  short(f.get("event_date", "")) or None, short(f.get("intro", ""), 5000), i18n.lang(f.get("lang")))
         rows = []
         for desc, qty, price, cat in zip(f.getlist("l_desc"), f.getlist("l_qty"), f.getlist("l_price"), f.getlist("l_cat")):
             if not desc.strip():
                 continue
             if cat not in LINE_CATS:
                 raise ValueError("catégorie")
-            rows.append((desc.strip(), float(qty or 1), float(price or 0), cat))
+            rows.append((short(desc, 1000), money(qty or 1), money(price), cat))
+        if len(rows) > 200:
+            raise ValueError("trop de positions")
         # Facture émise : le client l'a peut-être déjà ; une session volée ne doit pas pouvoir y changer le paiement
         correction = d and kind == "facture" and d["status"] != "brouillon" and not security.LOCAL
         if correction:
             changes = doc_changes(d, fields, rows)
             if not changes:
                 return redirect(url_for("doc_view", did=did))
-            problem = passkeys.confirm(auth_db(), f)
+            problem = passkeys.confirm(auth_db(), f, changes)
             if problem is not None:
                 return passkeys.confirm_page(url_for("doc_edit", did=did), changes, problem, f.items(multi=True),
                                              cancel=url_for("doc_view", did=did))
@@ -611,7 +677,7 @@ def doc_action(did):
         paid = [d["paid_date"]] if d["status"] == "payee" else []
         if a in ("payee", "impayee") and d["status"] in ("envoyee", "payee"):
             # Seule la date du paiement compte : une facture de l'exercice clôturé reste encaissable l'année suivante
-            dates = paid + [request.form.get("paid_date") or date.today().isoformat()] * (a == "payee")
+            dates = paid + [iso_day(request.form.get("paid_date") or date.today().isoformat())] * (a == "payee")
         elif a == "supprimer" and d["status"] == "brouillon":
             dates = []
         else:
@@ -624,11 +690,11 @@ def doc_action(did):
             return redirect(url_for("doc_view", did=did))
         other = foreign_iban(did) if d["kind"] == "facture" and not security.LOCAL else None
         if other:
-            problem = passkeys.confirm(auth_db(), request.form)
+            changes = [("IBAN écrit dans le texte de la facture", settings()["iban"], other)]
+            problem = passkeys.confirm(auth_db(), request.form, changes)
             if problem is not None:
-                return passkeys.confirm_page(url_for("doc_action", did=did),
-                                             [("IBAN écrit dans le texte de la facture", settings()["iban"], other)],
-                                             problem, [("action", a)], cancel=url_for("doc_view", did=did))
+                return passkeys.confirm_page(url_for("doc_action", did=did), changes, problem, [("action", a)],
+                                             cancel=url_for("doc_view", did=did))
             alert_invoice(f"Une facture a été émise avec un autre IBAN que le tien dans son texte : {mask_iban(other)}.")
         if not d["number"]:
             kind = "invoice" if d["kind"] == "facture" else "quote"
@@ -639,7 +705,7 @@ def doc_action(did):
         db().execute("UPDATE documents SET status='payee', paid_date=? WHERE id=?", (request.form.get("paid_date") or date.today().isoformat(), did))
     elif a == "impayee" and d["status"] == "payee":
         db().execute("UPDATE documents SET status='envoyee', paid_date=NULL WHERE id=?", (did,))
-    elif a == "annuler":
+    elif a == "annuler" and d["kind"] == "facture" and d["status"] in ("brouillon", "envoyee"):
         db().execute("UPDATE documents SET status='annulee' WHERE id=?", (did,))
     elif a in ("accepte", "refuse") and d["kind"] == "devis":
         db().execute("UPDATE documents SET status=? WHERE id=?", (a, did))
@@ -649,17 +715,26 @@ def doc_action(did):
         flash("Facture réactivée.")
     elif a == "supprimer" and (d["status"] in ("brouillon", "annulee") or d["kind"] == "devis"):
         # Un devis n'entre pas dans la compta : supprimable à tout stade (la facture qui en est issue reste)
+        issued = d["kind"] == "facture" and d["number"] and not security.LOCAL
+        if issued:
+            changes = [("Facture émise", f"{d['number']} – {d['title']}", "supprimée définitivement")]
+            problem = passkeys.confirm(auth_db(), request.form, changes)
+            if problem is not None:
+                return passkeys.confirm_page(url_for("doc_action", did=did), changes, problem, [("action", a)],
+                                             cancel=url_for("doc_view", did=did))
         db().execute("DELETE FROM documents WHERE id=?", (did,))
         db().commit()
+        if issued:
+            alert_invoice(f"La facture {d['number']}, émise puis annulée, a été supprimée.")
         what = "Facture" if d["kind"] == "facture" else "Devis"
         flash(f"{what} {d['number']} supprimé{'e' if d['kind'] == 'facture' else ''}." if d["number"] else "Brouillon supprimé.")
         return redirect(url_for("doc_list", kind=d["kind"]))
-    elif a == "to_facture":  # devis -> nouvelle facture brouillon
+    elif a == "to_facture" and d["kind"] == "devis":  # devis -> nouvelle facture brouillon
         s = settings()
         today = date.today()
         lg = i18n.lang(d["lang"])
         due = request.form.get("due_date") or (today + timedelta(days=int(s["payment_days"]))).isoformat()
-        datetime.strptime(due, "%Y-%m-%d")  # lève ValueError si la date est invalide
+        iso_day(due)
         cur = db().execute("""INSERT INTO documents (kind,client_id,title,doc_date,due_date,event_date,intro,source_id,lang)
             VALUES ('facture',?,?,?,?,?,?,?,?)""", (d["client_id"], d["title"], today.isoformat(), due, d["event_date"],
             s.get(i18n.text_key("intro_facture", lg), ""), did, lg))
@@ -690,6 +765,7 @@ def doc_print(did):
 
 
 @app.route("/doc/<int:did>/pdf")
+@one_at_a_time
 def doc_pdf(did):
     """Vrai fichier PDF à télécharger (sur smartphone, « Imprimer > PDF » ne marche pas toujours)."""
     d, c, lines = load_doc(did)
@@ -788,7 +864,7 @@ def expense_edit(eid=None):
             return redirect(url_for("expenses"))
         if f["category"] not in EXPENSE_CATS or (f.get("asset_class") or None) not in (None, *ASSET_RATES):
             raise ValueError("catégorie")
-        datetime.strptime(f["exp_date"], "%Y-%m-%d")
+        iso_day(f["exp_date"])
         # Une classe d'amortissement choisie fait du frais du matériel durable, quelle que soit la catégorie
         asset_class = f.get("asset_class") or None
         category = "investissement" if asset_class else f["category"]
@@ -805,7 +881,7 @@ def expense_edit(eid=None):
             except ValueError as err:
                 flash(str(err))
                 return render_template("expense_form.html", e=e), 400
-        vals = (number, f["exp_date"], f["description"].strip(), category, float(f["amount"]), receipt,
+        vals = (number, f["exp_date"], short(f["description"], 500), category, money(f["amount"]), receipt,
                 f.get("supplier", "").strip()[:80], asset_class)
         if e:
             db().execute("""UPDATE expenses SET number=?,exp_date=?,description=?,category=?,amount=?,receipt=?,supplier=?,
@@ -885,8 +961,9 @@ def assets_page():
     others = db().execute("""SELECT * FROM expenses WHERE category IN ('materiel', 'logiciel', 'autre')
                              AND substr(exp_date,1,4)>=? ORDER BY amount DESC, exp_date DESC""", (str(start),)).fetchall()
     # Matériel durable acheté avant le premier exercice amorti : la classe ne compte que dès cet exercice
+    last = closed_year()
     closed = {e["id"] for e in list(assets) + list(others)
-              if max(int(e["exp_date"][:4]), start if e["category"] == "investissement" else 0) <= closed_year()}
+              if max(int(e["exp_date"][:4]), start if e["category"] == "investissement" else 0) <= last}
     if request.method == "POST":
         f = request.form
         done, errs = 0, []
@@ -952,11 +1029,11 @@ def income_edit(iid=None):
             return redirect(url_for("incomes"))
         if f["category"] not in LINE_CATS:
             raise ValueError("catégorie")
-        datetime.strptime(f["inc_date"], "%Y-%m-%d")
+        iso_day(f["inc_date"])
         if problem := closed_problem(f["inc_date"]):
             flash(problem)
             return render_template("income_form.html", e={**(dict(e) if e else {}), **f.to_dict()}, payers=payers), 400
-        gross, fee = float(f["gross"]), float(f.get("fee") or 0)
+        gross, fee = money(f["gross"]), money(f.get("fee"))
         if gross <= 0 or not 0 <= fee <= gross:
             flash("Montant brut positif, et commission entre 0 et le montant brut.")
             return render_template("income_form.html", e=e, payers=payers), 400
@@ -969,7 +1046,7 @@ def income_edit(iid=None):
             except ValueError as err:
                 flash(str(err))
                 return render_template("income_form.html", e=e, payers=payers), 400
-        vals = (number, f["inc_date"], f.get("payer", "").strip()[:80], f["description"].strip(), f["category"],
+        vals = (number, f["inc_date"], f.get("payer", "").strip()[:80], short(f["description"], 500), f["category"],
                 round(gross, 2), round(fee, 2), receipt)
         if e:
             db().execute("UPDATE incomes SET number=?,inc_date=?,payer=?,description=?,category=?,gross=?,fee=?,receipt=? WHERE id=?",
@@ -989,6 +1066,29 @@ def receipt(p):
 
 
 # ---------------------------------------------------------------- Rapports
+def opening_balance(year):
+    """Solde du compte séparé au 01.01, s'il n'est pas saisi : dernier solde connu, plus les mouvements depuis.
+    Dernier solde connu : solde réel au 31.12 ou solde d'ouverture saisi ; aucun : 0 au premier exercice enregistré."""
+    rows = db().execute("SELECT year, opening_bank, closing_bank FROM years WHERE year<? ORDER BY year DESC", (year,)).fetchall()
+    if not rows:
+        return 0.0
+    balance, first = 0.0, rows[-1]["year"]
+    for r in rows:
+        if r["closing_bank"] is not None:
+            balance, first = r["closing_bank"], r["year"] + 1
+            break
+        if r["opening_bank"] is not None:
+            balance, first = r["opening_bank"], r["year"]
+            break
+    span = (str(first), str(year - 1))
+    for sql in ("""SELECT SUM(l.qty*l.unit_price) FROM lines l JOIN documents d ON d.id=l.doc_id
+                   WHERE d.kind='facture' AND d.status='payee' AND substr(d.paid_date,1,4) BETWEEN ? AND ?""",
+                "SELECT SUM(gross-COALESCE(fee,0)) FROM incomes WHERE substr(inc_date,1,4) BETWEEN ? AND ?",
+                "SELECT -SUM(amount) FROM expenses WHERE substr(exp_date,1,4) BETWEEN ? AND ?"):
+        balance += db().execute(sql, span).fetchone()[0] or 0.0
+    return balance
+
+
 def report_data(year):
     """Comptabilité simplifiée (art. 957 al. 2 CO, art. 125 al. 2 LIFD), principe d'encaissement :
     recettes = factures payées dans l'année + recettes sur décompte (brut), dépenses = frais payés dans l'année
@@ -1004,8 +1104,7 @@ def report_data(year):
     if not mixed:
         opening = row["opening_bank"] if row else None
         if opening is None:  # pas saisi : solde au 31.12 de l'année précédente (réel, sinon calculé)
-            has_prev = db().execute("SELECT 1 FROM years WHERE year<?", (year,)).fetchone()
-            opening = report_data(year - 1)["bank"] if has_prev else 0.0
+            opening = opening_balance(year)
     closing_real = row["closing_bank"] if row and not mixed else None
     inc = db().execute("""SELECT l.category, SUM(l.qty*l.unit_price) t FROM lines l JOIN documents d ON d.id=l.doc_id
         WHERE d.kind='facture' AND d.status='payee' AND substr(d.paid_date,1,4)=? GROUP BY l.category""", (y,)).fetchall()
@@ -1107,7 +1206,7 @@ def depreciation_plan(year):
         bought = int(e["exp_date"][:4])
         rate = ASSET_RATES.get(e["asset_class"])
         bv, open_, amort = e["amount"], None, 0.0
-        for yy in range(bought, year + 1):
+        for yy in range(max(bought, min(start, year)) if rate else year, year + 1):  # avant start, rien ne s'amortit
             if yy == year:
                 open_ = bv if bought < year else 0.0
             d = 0.0
@@ -1136,6 +1235,7 @@ def _standalone(html):
 
 
 @app.route("/export")
+@one_at_a_time
 def export_year():
     """Archive ZIP d'une année : factures et devis (pages prêtes à imprimer en PDF), justificatifs des frais
     de l'année et rapport « Bilan ». Pour la fiduciaire, l'archivage (10 ans) ou un changement d'outil."""
@@ -1231,6 +1331,10 @@ def closing():
         abort(400)
     db().execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('closed_year', ?)", (str(new),))
     db().commit()
+    if a == "rouvrir" and not security.LOCAL:
+        security.event(auth_db(), "reopened", session["uid"], str(year))
+        auth_db().commit()
+        security.notify(auth_db(), session["uid"], f"L'exercice {year}, clôturé, a été rouvert : ses écritures peuvent de nouveau changer.")
     flash(msg)
     return redirect(url_for("report", year=year))
 
@@ -1253,6 +1357,7 @@ def report_pdf_bytes(kind, year, lang):
 
 
 @app.route("/rapport/<kind>.pdf")
+@one_at_a_time
 def report_pdf(kind):
     if kind not in REPORT_PDFS:
         abort(404)
@@ -1270,11 +1375,24 @@ def iban_key_ok(v):
     return int("".join(str(int(ch, 36)) for ch in v[4:] + v[:4])) % 97 == 1
 
 
+# Lettres cyrilliques et grecques qui s'impriment comme des lettres latines
+LOOKALIKES = str.maketrans("АВСЕНІЈКМОРЅТХУΑΒΕΖΗΙΚΜΝΟΡΤΥΧ", "ABCEHIJKMOPSTXYABEZHIKMNOPTYX")
+
+
 def foreign_iban(did):
-    """Premier IBAN écrit dans les textes de ce document qui n'est pas celui des Réglages, sinon None."""
+    """Premier IBAN écrit sur ce document qui n'est pas celui des Réglages, sinon None."""
     d, c, lines = load_doc(did)
-    text = "\n".join(str(v or "") for v in (d["title"], d["event_date"], d["intro"], *(l["description"] for l in lines),
-                                           *(dict(c).values() if c else ()))).upper()
+    s = settings()
+    number = d["number"] or f"{s.get('prefix_invoice', '')}{s['next_invoice']}"  # le préfixe est un texte libre
+    return other_iban("\n".join(str(v or "") for v in (number, d["title"], d["event_date"], d["intro"],
+                                                       *(l["description"] for l in lines), *(dict(c).values() if c else ()))))
+
+
+def other_iban(text):
+    """Premier IBAN de ce texte qui n'est pas celui des Réglages, sinon None."""
+    # Chiffres et lettres pleine chasse, d'autres écritures ou qui ressemblent : ramenés à 0-9 et A-Z
+    text = unicodedata.normalize("NFKC", text).upper().translate(LOOKALIKES)
+    text = "".join(str(unicodedata.decimal(ch, ch)) for ch in text)
     own = re.sub(r"\W", "", settings()["iban"]).upper()
     # (?=...) : aussi les IBAN qui suivent de près un autre
     for m in re.finditer(r"(?=([A-Z]{2}[\W_]*[0-9][\W_]*[0-9](?:[\W_]*[0-9A-Z]){11,30}))", text):
@@ -1313,6 +1431,8 @@ def settings_errors(f):
     for k in ("prefix_invoice", "prefix_quote"):
         if k in f and not re.fullmatch(r"[A-Za-z0-9._/-]{0,12}", f[k].strip()):
             errs.append("Préfixe : 12 caractères max. (lettres, chiffres, - _ . /).")
+    if any(len(f.get(k, "")) > (2000 if k.startswith(("intro_", "closing")) else 200) for k in DEFAULT_SETTINGS):
+        errs.append("Texte trop long : 2000 caractères max. pour les introductions et formules, 200 pour les autres champs.")
     # l'IBAN d'exemple reste accepté (compte pas encore configuré : signalé en haut des Réglages)
     if "qr_message" in f and not re.fullmatch(f"[{QR_CHARS}]{{0,140}}", f["qr_message"].strip()):
         errs.append("Message au destinataire : 140 caractères max., sur une seule ligne, sans emoji ni symbole spécial "
@@ -1333,8 +1453,8 @@ def settings_errors(f):
         try:
             if not 2000 <= int(f["year"]) <= 2100:
                 raise ValueError
-            float(f.get("opening_bank") or 0)
-            float(f.get("closing_bank") or 0)
+            money(f.get("opening_bank"))
+            money(f.get("closing_bank"))
             if int(f["year"]) <= c:
                 errs.append(f"Compte bancaire : l'exercice {int(f['year'])} est clôturé. Rouvre-le d'abord dans Bilan.")
         except ValueError:
@@ -1371,10 +1491,10 @@ def settings_page():
             new["iban"] = " ".join(re.findall(".{1,4}", new["iban"].replace(" ", "").upper()))
         changed = [k for k in SENSITIVE if k in new and new[k] != s.get(k, "")]
         if changed and not security.LOCAL:
-            problem = passkeys.confirm(auth_db(), f)
+            changes = [(SENSITIVE[k], s.get(k, ""), new[k]) for k in changed]
+            problem = passkeys.confirm(auth_db(), f, changes)
             if problem is not None:
-                return passkeys.confirm_page(url_for("settings_page"), [(SENSITIVE[k], s.get(k, ""), new[k]) for k in changed],
-                                             problem, f.items(multi=True))
+                return passkeys.confirm_page(url_for("settings_page"), changes, problem, f.items(multi=True))
         if any(k in PAYEE_KEYS for k in changed):
             freeze_payee(s)
         for k, v in new.items():
@@ -1437,11 +1557,25 @@ def import_clubdesk():
     if closed_year():
         flash("Import ClubDesk : rouvre d'abord les exercices clôturés dans Bilan.")
         return redirect(url_for("settings_page"))
+    # Les factures importées sont déjà émises : même confirmation que pour les corriger, et leurs textes sont vérifiés
+    if not security.LOCAL:
+        problem = passkeys.confirm(auth_db(), request.form)
+        if problem is not None:
+            flash(problem or "Import : confirme avec ta passkey ou ton code.")
+            return redirect(url_for("settings_page"))
     try:
         n = clubdesk.import_csv(db(), clubdesk.decode(file.read()))
     except clubdesk.ImportRefused as e:
         flash(str(e))
         return redirect(url_for("settings_page"))
+    if not security.LOCAL:
+        other = next(filter(None, (foreign_iban(r["id"]) for r in db().execute("SELECT id FROM documents").fetchall())), None)
+        security.event(auth_db(), "import", session["uid"])
+        auth_db().commit()
+        security.notify(auth_db(), session["uid"], f"{n['factures']} factures et {n['frais']} frais ont été importés dans ton compte."
+                        + (f" Attention : un texte contient un autre IBAN que le tien, {mask_iban(other)}." if other else ""))
+        if other:
+            flash(f"Attention : une facture importée contient un autre IBAN que le tien dans son texte ({mask_iban(other)}).")
     flash(f"Import ClubDesk : {n['clients']} clients, {n['factures']} factures, {n['paiements']} paiements, "
           f"{n['frais']} frais. Complète les adresses des clients.")
     return redirect(url_for("clients"))
@@ -1509,17 +1643,25 @@ def invite(token):
         if error:
             return render_template("invite.html", step="account", error=error, username=name, email=email), 400
         secret = pyotp.random_base32()
-        con.execute("UPDATE invites SET p_username=?, p_pw_hash=?, p_secret=?, p_email=? WHERE token_hash=?",
-                    (name, generate_password_hash(pw), secret, email, inv["token_hash"]))
+        # Le lien a pu être lu par quelqu'un d'autre : la suite n'est possible que dans ce navigateur.
+        # Recommencer ailleurs reste permis, mais remplace tout (mot de passe et clé 2FA) et arrête l'inscription d'ici.
+        session["enrol"] = secrets.token_urlsafe(32)
+        con.execute("UPDATE invites SET p_username=?, p_pw_hash=?, p_secret=?, p_email=?, enrol=? WHERE token_hash=?",
+                    (name, generate_password_hash(pw), secret, email, security._h(session["enrol"]), inv["token_hash"]))
         con.commit()
         inv = _valid_invite(con, token)
         step = "show2fa"
 
-    if step == "2fa" and inv["p_secret"]:
+    mine = inv["p_secret"] and inv["enrol"] == security._h(session.get("enrol", ""))
+    if step in ("2fa", "show2fa") and not mine:
+        return render_template("invite.html", step="account", username="", email=inv["email"] or "",
+                               error="L'inscription a été recommencée ailleurs, ou ce navigateur a perdu la sienne : reprends ici."), 400
+
+    if step == "2fa":
         code = f.get("code", "").strip().replace(" ", "")[:20]
         totp, now_step = pyotp.TOTP(inv["p_secret"]), int(time.time()) // 30
         step_ok = next((st for st in (now_step, now_step - 1, now_step + 1)
-                        if code.isdigit() and len(code) == 6 and hmac.compare_digest(totp.at(st * 30), code)), None)
+                        if code.isascii() and code.isdigit() and len(code) == 6 and hmac.compare_digest(totp.at(st * 30), code)), None)
         if step_ok is None:
             security.record_failure(con, ip)
             step, error = "show2fa", "Code incorrect : vérifie l'heure du téléphone et réessaie."
@@ -1535,7 +1677,7 @@ def invite(token):
     else:
         error = None
 
-    if step == "show2fa" and inv["p_secret"]:
+    if step == "show2fa":
         uri = pyotp.TOTP(inv["p_secret"]).provisioning_uri(name=inv["p_username"], issuer_name="ZikosCompta")
         # omitsize : viewBox au lieu d'une taille fixe, pour que le CSS mette tout le code à l'échelle sans le rogner ;
         # border=4 : zone blanche réglementaire autour du code, nécessaire à certaines apps

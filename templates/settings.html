@@ -143,7 +143,7 @@
      Les clients sont créés par nom ; leurs adresses sont à compléter ensuite.</p>
   <label>Fichier CSV</label>
   <input type="file" name="csv" accept=".csv,text/csv" required>
-  <p><button>Importer</button></p>
+  {% if local %}<p><button>Importer</button></p>{% else %}{% include "_confirm.html" %}{% endif %}
   {% else %}
   <p class="muted">Import possible uniquement sur un compte sans factures ni frais (pour éviter les doublons).</p>
   {% endif %}

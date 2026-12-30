@@ -42,6 +42,7 @@ IDLE_TIMEOUT = 30 * 60          # déconnexion après 30 min d'inactivité
 ABSOLUTE_TIMEOUT = 12 * 3600    # et au plus 12 h de session
 ADMIN_IDLE_TIMEOUT = 15 * 60    # espace admin : 15 min d'inactivité
 MAX_UPLOAD = 10 * 1024 * 1024   # 10 Mo
+RECEIPTS_MAX = 1024 ** 3        # 1 Go de justificatifs par compte
 LOGIN_FAIL_IP = (5, 15 * 60)    # 5 échecs / 15 min / IP
 LOGIN_FAIL_USER = (20, 3600)    # 20 échecs / h / compte (toutes IP) : jamais de blocage de tout le site
 EVENTS_KEEP = 90 * 86400        # journal des connexions (IP, appareil) : 90 jours
@@ -80,7 +81,10 @@ ADDED_COLUMNS = {
     "users": {"role": "TEXT NOT NULL DEFAULT 'user'", "email": "TEXT", "created": "INTEGER",
               "disabled": "INTEGER NOT NULL DEFAULT 0", "must_change": "INTEGER NOT NULL DEFAULT 0"},
     "login_attempts": {"username": "TEXT"},
-    "invites": {"email": "TEXT", "p_email": "TEXT"},
+    # enrol : hash du jeton du navigateur qui a commencé l'inscription (lui seul voit la clé 2FA)
+    "invites": {"email": "TEXT", "p_email": "TEXT", "enrol": "TEXT"},
+    # pk_reg : ajout de passkey en cours (défi et nom, JSON)
+    "sessions": {"pk_reg": "TEXT"},
 }
 
 EVENT_LABELS = {
@@ -89,7 +93,8 @@ EVENT_LABELS = {
     "account_created": "Compte créé", "password": "Mot de passe modifié", "password_reset": "Mot de passe réinitialisé",
     "reset_requested": "Nouveau mot de passe demandé", "email": "E-mail d'alerte modifié",
     "iban": "IBAN, données de paiement ou textes des factures modifiés", "personal": "Données personnelles modifiées",
-    "invoice": "Facture émise corrigée, ou émise avec un autre IBAN dans son texte",
+    "invoice": "Facture émise corrigée ou supprimée, ou autre IBAN dans son texte",
+    "reopened": "Exercice clôturé rouvert", "import": "Factures et frais importés",
     "passkey_added": "Passkey ajoutée", "passkey_deleted": "Passkey supprimée",
     "recovery": "Code de secours utilisé", "confirm_failed": "Confirmation refusée",
     "blocked": "Compte bloqué", "unblocked": "Compte débloqué",
@@ -138,7 +143,9 @@ def init_app(app, data_dir, get_db):
         SESSION_COOKIE_NAME="__Host-zikos" if PROD else "zikos",
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SECURE=PROD,
-        SESSION_COOKIE_SAMESITE="Strict",
+        # Pas Strict : en venant d'un lien externe, la page de connexion remplacerait le cookie et fermerait la session.
+        # Le jeton CSRF protège tout ce qui modifie.
+        SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_PATH="/",
         TRAP_HTTP_EXCEPTIONS=False,
         PROPAGATE_EXCEPTIONS=False,
@@ -177,8 +184,9 @@ def init_app(app, data_dir, get_db):
         # 2. CSRF sur toute requête qui modifie (login compris)
         if request.method in ("POST", "PUT", "PATCH", "DELETE"):
             sent = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token") or ""
-            if not hmac.compare_digest(sent, session.get("csrf", "\0")):
-                log.warning("CSRF refusé ip=%s path=%s", ip, request.path)
+            token = session.get("csrf")
+            if not token or not hmac.compare_digest(sent.encode(), token.encode()):
+                log.warning("CSRF refusé ip=%s path=%.200r", ip, request.path)
                 abort(400, description="csrf")
         # 3. authentification
         ep = request.endpoint or ""
@@ -251,10 +259,10 @@ def init_app(app, data_dir, get_db):
             code = e.code or 500
         elif isinstance(e, (ValueError, KeyError, TypeError)):
             code = 400  # saisie invalide (nombre, date, champ manquant…)
-            log.info("Saisie invalide %s: %r", request.path, e)
+            log.info("Saisie invalide %.200r: %.200r", request.path, e)
         else:
             code = 500
-            log.exception("Erreur interne sur %s", request.path)
+            log.exception("Erreur interne sur %.200r", request.path)
         msgs = {400: "Requête invalide.", 403: "Accès refusé.", 404: "Page introuvable.",
                 405: "Action non autorisée.", 413: "Fichier trop volumineux (10 Mo max).",
                 429: "Trop de requêtes. Réessaie dans quelques minutes."}
@@ -302,7 +310,9 @@ def password_login(con, role):
         abort(429)
     user = con.execute("SELECT * FROM users WHERE username=? AND role=? AND disabled=0", (username, role)).fetchone()
     pw_ok = check_password_hash(user["pw_hash"] if user else DUMMY_HASH, password) and user is not None
-    if pw_ok and check_second_factor(con, user, code):
+    # Le code accepté a pris le verrou d'écriture : un changement de mot de passe ou un blocage fait entre-temps se voit ici
+    if pw_ok and check_second_factor(con, user, code) and con.execute(
+            "SELECT 1 FROM users WHERE id=? AND pw_hash=? AND disabled=0", (user["id"], user["pw_hash"])).fetchone():
         # Seulement ses propres échecs : se connecter à son compte n'efface pas ceux faits sur un autre
         con.execute("DELETE FROM login_attempts WHERE ip=? AND username=?", (rate_key(ip), username))
         start_session(con, user["id"], "mot de passe + 2FA", role)
@@ -346,6 +356,17 @@ def end_session(con, role):
 def revoke_sessions(con, uid, keep=None):
     """Ferme les sessions d'un compte (sauf keep, un token_hash). Renvoie leur nombre."""
     return con.execute("DELETE FROM sessions WHERE user_id=? AND token_hash IS NOT ?", (uid, keep)).rowcount
+
+
+def renew_session(con, uid):
+    """Ferme toutes les sessions du compte sauf celle-ci, qui change de jeton : une copie de son cookie ne sert plus.
+    Garde l'heure d'ouverture (ABSOLUTE_TIMEOUT). Renvoie le nombre de sessions fermées."""
+    token = secrets.token_urlsafe(32)
+    if not con.execute("UPDATE sessions SET token_hash=?, challenge=NULL, pk_reg=NULL WHERE token_hash=?",
+                       (_h(token), g.sess["token_hash"])).rowcount:
+        abort(403)  # fermée entre-temps depuis un autre appareil
+    session[SESSION_KEYS["user"]] = token
+    return revoke_sessions(con, uid, keep=_h(token))
 
 
 # ---------------------------------------------------------------- journal et alertes
@@ -469,8 +490,9 @@ def throttled(con, ip, username=None):
     if n_user < LOGIN_FAIL_USER[0]:
         return False
     # Compte attaqué : son titulaire peut encore se connecter depuis une adresse où il a déjà réussi (ou par passkey)
-    return not con.execute("""SELECT 1 FROM events e JOIN users u ON u.id=e.user_id WHERE u.username=? AND e.ip=?
-                              AND e.kind IN ('login', 'login_passkey')""", (username, ip)).fetchone()
+    known = con.execute("""SELECT DISTINCT e.ip FROM events e JOIN users u ON u.id=e.user_id WHERE u.username=?
+                           AND e.kind IN ('login', 'login_passkey')""", (username,))
+    return rate_key(ip) not in {rate_key(r[0]) for r in known}
 
 
 def record_failure(con, ip, username=None):
@@ -488,7 +510,7 @@ def check_second_factor(con, user, code, recovery_only=False):
     """Code TOTP (usage unique, tolérance ±30 s) ou code de secours (usage unique)."""
     if not code:
         return False
-    if code.isdigit() and len(code) == 6:
+    if code.isascii() and code.isdigit() and len(code) == 6:
         if recovery_only:
             return False
         totp = pyotp.TOTP(user["totp_secret"])
@@ -540,6 +562,8 @@ def save_receipt(file, exp_date, number, description, receipts_dir):
     head = file.stream.read(16)
     file.stream.seek(0)
     ext = _sniff(head)
+    if not LOCAL and sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(receipts_dir) for f in fs) > RECEIPTS_MAX:
+        raise ValueError("Espace des justificatifs plein (1 Go) : contacte l'administrateur.")
     if not ext:
         raise ValueError("Type de fichier non autorisé (PDF, JPG, PNG ou WEBP uniquement).")
     y, m = f"{day.year:04d}", f"{day.month:02d}"

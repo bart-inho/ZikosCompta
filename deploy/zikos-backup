@@ -22,12 +22,13 @@ finish() {
 trap finish EXIT
 [ -s /etc/zikos-backup.pub ] || { echo "zikos-backup: /etc/zikos-backup.pub manquant" >&2; exit 1; }
 umask 077; mkdir -p /var/backups/zikos
-T=$(mktemp -d)
+# /var/tmp et pas /tmp, qui est en mémoire vive sur Debian 13 : la copie peut dépasser la RAM
+T=$(mktemp -d -p /var/tmp)
 cd "$DATA/data"
 # Bases SQLite : copie cohérente même si l'app écrit pendant la sauvegarde
 find . -name '*.db' ! -path './deleted/*' | while read -r f; do
   mkdir -p "$T/data/$(dirname "$f")"
-  sqlite3 "$f" ".backup '$T/data/$f'"
+  sqlite3 -cmd '.timeout 60000' "$f" ".backup '$T/data/$f'"
 done
 # Justificatifs (et tout le reste sauf bases, clé de session et journaux)
 # tar sort avec 1 si un fichier change pendant la lecture (app en marche) : pas une erreur

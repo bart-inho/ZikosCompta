@@ -33,7 +33,7 @@ Il te faut : un Raspberry Pi ou un VPS sous Debian, un nom de domaine (géré ch
    cd /opt/zikos && sudo -u zikosapp env ZIKOS_HOME=/var/lib/zikos venv/bin/python manage.py add
    ```
 
-   Aussi : `invite` (lien d'inscription à usage unique), `list`, `reset <nom>`, `delete <nom>`.
+   Aussi : `invite` (lien d'inscription à usage unique ; ajoute `ZIKOS_URL=https://ton-domaine.ch` après `env`), `list`, `reset <nom>`, `delete <nom>`.
 7. **Espace admin** (`https://ton-domaine.ch/admin`) : crée un compte administrateur, séparé de ton compte de compta.
 
    ```bash
@@ -80,7 +80,7 @@ Retour en arrière : même chose dans l'autre sens. Dès qu'une saisie est faite
 **Mise à jour** :
 
 ```bash
-git -C /opt/zikos pull && sudo /opt/zikos/venv/bin/pip install -q -r /opt/zikos/requirements.txt && sudo install -m 755 /opt/zikos/deploy/zikos-backup /etc/cron.daily/zikos-backup && sudo systemctl restart zikos
+git -C /opt/zikos pull && sudo /opt/zikos/venv/bin/pip install -q -U --upgrade-strategy eager -r /opt/zikos/requirements.txt 'gunicorn>=22' && sudo install -m 755 /opt/zikos/deploy/zikos-backup /etc/cron.daily/zikos-backup && sudo systemctl restart zikos
 ```
 
 Installation faite avant l'espace admin : ajoute la ligne `EnvironmentFile=-/etc/zikos.env` sous `Environment=` dans
