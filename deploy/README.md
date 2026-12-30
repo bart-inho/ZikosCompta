@@ -1,14 +1,19 @@
-# Héberger ZikosCompta (Raspberry Pi + Cloudflare Tunnel et Access, aucun port ouvert)
+# Héberger ZikosCompta (Raspberry Pi ou VPS, derrière Cloudflare Tunnel et Access)
 
-Il te faut : un Raspberry Pi (ou tout Debian), un nom de domaine géré chez Cloudflare (gratuit) et une clé SSH.
+Il te faut : un Raspberry Pi ou un VPS sous Debian, un nom de domaine géré chez Cloudflare (gratuit) et une clé SSH.
 
 1. **Système** : Raspberry Pi OS Lite avec SSH par clé. Depuis un Mac, `deploy/flash.sh /dev/diskN` écrit la carte SD
    (Pi 32 bits, utilisateur `zikos`, puis `ssh zikos@zikos.local`). Sinon, Raspberry Pi Imager avec ta clé SSH.
-2. **Code**, sur le Pi :
-   `sudo install -d -o $USER -g $USER /opt/zikos && git clone https://github.com/bart-inho/ZikosCompta.git /opt/zikos`
-3. **Installation** : `sudo bash /opt/zikos/deploy/setup.sh ton-domaine.ch`
+   Sur un VPS : Debian, avec ta clé SSH donnée à la commande.
+2. **Code**, sur le serveur :
+   `sudo apt-get update && sudo apt-get -y install git && sudo install -d -o $USER -g $USER /opt/zikos && git clone https://github.com/bart-inho/ZikosCompta.git /opt/zikos`
+3. **Installation** : `sudo bash /opt/zikos/deploy/setup.sh ton-domaine.ch`, **avec `--vps` à la fin sur un VPS**
    (pare-feu, SSH par clé uniquement, mises à jour automatiques, utilisateur de service, service systemd, sauvegarde quotidienne).
    Le domaine sert aux liens d'invitation et aux passkeys.
+   Sans `--vps`, SSH n'est ouvert qu'au réseau local et à Tailscale (le script refuse de continuer si tu es connecté depuis
+   Internet). Avec `--vps`, SSH reste ouvert à Internet, par clé uniquement et avec un nombre de connexions limité, et le
+   serveur redémarre seul à 4 h quand une mise à jour l'exige. Le port de l'app n'est ouvert dans aucun des deux cas.
+   Avant de fermer ta session, vérifie dans un second terminal que tu peux te reconnecter.
 4. **Démarrer** : `sudo systemctl enable --now zikos`
 5. **Cloudflare Tunnel** : installe le paquet `cloudflared`, puis `sudo cloudflared service install <TOKEN>`.
    Route `ton-domaine.ch` → `http://localhost:8000`, puis une application Access avec une politique par e-mail.
@@ -44,6 +49,20 @@ Il te faut : un Raspberry Pi (ou tout Debian), un nom de domaine géré chez Clo
 9. **Sauvegarde** : sur ton ordinateur, `age-keygen -pq=false -o ~/zikos.age.key` (la clé privée reste hors du Pi),
    puis copie la ligne `public key` dans `/etc/zikos-backup.pub` sur le Pi. Test : `sudo /etc/cron.daily/zikos-backup`.
    Copie hors du Pi (facultatif) : un remote rclone nommé `kdrive` (`sudo rclone config`, WebDAV ou autre). kDrive garde alors 30 jours de sauvegardes, le Pi seulement 3 (30 sans kDrive).
+
+**Déménager vers un autre serveur** : fais les étapes 1 à 3 sur le nouveau, sans démarrer `zikos`. Les deux serveurs ne
+doivent jamais écrire en même temps, ni envoyer leurs sauvegardes dans le même dossier kDrive (même nom de fichier, la
+dernière écrase l'autre).
+
+1. Sur l'ancien : une dernière sauvegarde (`sudo /etc/cron.daily/zikos-backup`), puis
+   `sudo systemctl disable --now zikos && sudo mv /etc/cron.daily/zikos-backup /root/`.
+2. Copie `/var/lib/zikos` en entier. Une sauvegarde ne suffit pas, elle ne contient pas `secret.key`. Copie aussi
+   `/etc/zikos.env` et `/etc/zikos-backup.pub`, et refais le remote rclone `kdrive`. Le dossier de données doit appartenir à
+   `zikosapp`, et `/etc/zikos.env` à root en mode 600.
+3. Démarre `zikos` sur le nouveau, vérifie-le, puis fais pointer la route du tunnel vers lui. Garde le même domaine, les
+   passkeys y sont liées.
+
+Retour en arrière : même chose dans l'autre sens. Dès qu'une saisie est faite sur le nouveau, il faut aussi recopier les données.
 
 **Mise à jour** :
 

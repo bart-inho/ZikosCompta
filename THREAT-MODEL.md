@@ -17,7 +17,7 @@ Déploiement en ligne :
 - **Envisagé** (assumed) : petit VPS partageant le même code. Le tunnel peut y être conservé. Sinon, il faut un proxy HTTPS
   qui termine TLS, met en tampon le corps des requêtes et fixe lui-même `X-Forwarded-For`, avec `ZIKOS_PROXIES` égal
   au nombre exact de proxys. Le port 8000 reste sur la boucle locale. `deploy/setup.sh` n'autorise SSH que depuis
-  les réseaux privés et Tailscale : à adapter avant de l'exécuter sur un VPS, sous peine de perdre l'accès.
+  les réseaux privés et Tailscale. Avec `--vps`, SSH est ouvert à Internet, par clé uniquement et limité par `ufw limit`.
 
 ## Principals
 - P1 Inconnu sur Internet : personne sans compte. Controls : requêtes HTTP vers les pages publiques, liens envoyés aux
@@ -177,7 +177,7 @@ Déploiement en ligne :
 - invariants:
   - I31 gunicorn n'écoute que sur la boucle locale. Enforced: `deploy/setup.sh` `ExecStart`.
   - I32 Le service tourne sans privilège et n'écrit que dans son dossier de données. Enforced: `deploy/setup.sh` `zikos.service`.
-  - I33 SSH refuse les mots de passe et root. Enforced: `deploy/setup.sh` `99-hardening.conf`.
+  - I33 SSH refuse les mots de passe et root. Enforced: `deploy/setup.sh` `00-hardening.conf`.
   - I34 La sauvegarde est chiffrée avec une clé publique ; la clé privée n'est pas sur le serveur. Enforced: `deploy/zikos-backup` `age`.
   - I37 Les anciennes sauvegardes ne sont effacées qu'après une sauvegarde du jour réussie, et tout échec est signalé.
     Enforced: `deploy/zikos-backup` `set -euo pipefail`, `finish`.
