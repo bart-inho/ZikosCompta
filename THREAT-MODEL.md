@@ -14,9 +14,10 @@ Ne sont pas livrés : `tests/`, `assets/make_icon.py`.
 Déploiement en ligne :
 - **Actuel** (`deploy/README.md`) : Raspberry Pi, gunicorn sur `127.0.0.1:8000`, un seul worker, derrière Cloudflare
   Tunnel et une application Cloudflare Access (liste d'e-mails). Aucun port ouvert sur Internet.
-- **Envisagé** (assumed) : petit VPS partageant le même code. Le tunnel peut y être conservé. Sinon, il faut un proxy HTTPS
-  qui termine TLS, met en tampon le corps des requêtes et fixe lui-même `X-Forwarded-For`, avec `ZIKOS_PROXIES` égal
-  au nombre exact de proxys. Le port 8000 reste sur la boucle locale. `deploy/setup.sh` n'autorise SSH que depuis
+- **Envisagé** (assumed) : petit VPS partageant le même code. Le tunnel peut y être conservé. Sinon, `deploy/https.sh` place
+  nginx devant l'app : il termine TLS, met en tampon le corps des requêtes et fixe lui-même `X-Forwarded-For`, avec
+  `ZIKOS_PROXIES=1`. P1 atteint alors directement les pages publiques, sauf `/admin`, joignable
+  seulement par un tunnel SSH. Le port 8000 reste sur la boucle locale. `deploy/setup.sh` n'autorise SSH que depuis
   les réseaux privés et Tailscale. Avec `--vps`, SSH est ouvert à Internet, par clé uniquement et limité par `ufw limit`.
 
 ## Principals
@@ -86,6 +87,9 @@ Déploiement en ligne :
   - I5 Un code TOTP ou de secours ne sert qu'une fois, même avec deux requêtes simultanées.
     Enforced: `security.py` `check_second_factor`.
   - I6 Les échecs sont limités par adresse et par compte, sans bloquer tout le site. Enforced: `security.py` `throttled`.
+  - I44 Ouvrir une session, après mot de passe ou passkey, relit l'état du compte une fois le verrou d'écriture pris.
+    Enforced: `security.py` `password_login`, `passkeys.py` `_verify`.
+  - I45 Le journal ne reçoit une valeur du visiteur qu'échappée et tronquée. Enforced: `security.py` `guard`, `handle`, `passkeys.py`.
   - I39 La redirection après connexion reste sur le site. Enforced: `security.py` `safe_next`.
 - sinks: ouverture de session, redirection après connexion, écriture du journal
 
@@ -96,6 +100,9 @@ Déploiement en ligne :
 - invariants:
   - I7 Seul le hash du jeton est stocké. Il expire et sert une fois. Enforced: `app.py` `create_account`, `account.py` `reset_password`.
   - I8 Un lien de réinitialisation ne suffit pas : le second facteur du compte est exigé. Enforced: `account.py` `reset_password`.
+    Si le compte a une passkey, seul un code de secours est accepté, et la réinitialisation supprime les passkeys.
+  - I46 La clé 2FA d'une inscription en cours ne s'affiche et ne se valide que dans le navigateur qui l'a commencée.
+    Recommencer ailleurs remplace le mot de passe et la clé. Enforced: `app.py` `invite`.
   - I9 L'adresse des liens ne vient jamais de l'en-tête Host en production. Enforced: `security.py` `site_url`.
   - I10 Un nouveau compte ne reprend jamais le dossier de données d'un autre. Enforced: `app.py` `create_account`.
 - sinks: création de compte, changement de mot de passe, envoi d'e-mail
@@ -111,7 +118,11 @@ Déploiement en ligne :
   - I13 Le défi de confirmation est gardé côté serveur, lié à la session, et sert une fois. Enforced: `passkeys.py` `confirm`.
   - I14 Une réponse de passkey est vérifiée avec le domaine, l'origine, la vérification de l'utilisateur et, pour une
     confirmation, l'appartenance au compte. Enforced: `passkeys.py` `_verify`.
-  - I15 Changer le mot de passe ferme les autres sessions. Enforced: `account.py` `set_password`.
+  - I15 Changer le mot de passe, supprimer une passkey ou fermer les autres sessions change aussi le jeton de la session
+    en cours : une copie de son cookie ne sert plus. Enforced: `security.py` `renew_session`.
+  - I47 L'ajout d'une passkey est gardé côté serveur, sert une fois et exige une session encore ouverte à l'enregistrement.
+    Enforced: `passkeys.py` `passkey_register_verify`.
+  - I48 Une confirmation n'est acceptée que pour les changements affichés. Enforced: `passkeys.py` `confirm`, `confirm_page`.
   - I16 Un changement sensible est journalisé et signalé par e-mail, aussi à l'ancienne adresse si l'adresse change.
     Enforced: `app.py` `alert_changes`, `account.py` `account_email`.
 - sinks: réglages de paiement, identifiants, passkeys
@@ -127,9 +138,15 @@ Déploiement en ligne :
   - I40 En ligne, le contenu d'une facture émise ne change qu'avec `passkeys.confirm`, et une facture payée ne change pas.
     Aucune action ne la ramène à l'état de brouillon ni ne contourne l'émission. Enforced: `app.py` `doc_edit`, `doc_action`.
   - I41 Émettre une facture dont un texte contient un autre IBAN que celui des Réglages exige `passkeys.confirm`.
-    D'autres consignes de paiement (numéro TWINT, lien) ne sont pas détectées. Enforced: `app.py` `doc_action`, `foreign_iban`.
+    Pareil pour l'adresse d'un client déjà facturé. D'autres consignes de paiement (numéro TWINT, lien) ne sont pas
+    détectées. Enforced: `app.py` `doc_action`, `client_edit`, `other_iban`.
+  - I49 En ligne, supprimer une facture émise ou en importer exige `passkeys.confirm` et envoie une alerte ; une facture
+    payée ne s'annule pas. Enforced: `app.py` `doc_action`, `import_clubdesk`.
+  - I50 Les écritures d'un même compte passent l'une après l'autre. Enforced: `app.py` `db`.
+  - I51 Dates, montants et longueurs sont bornés, l'import aussi, et un compte ne prépare qu'un PDF ou une archive à la fois.
+    Enforced: `app.py` `iso_day`, `money`, `short`, `one_at_a_time`, `import_clubdesk.py` `MAX_ROWS`.
   - I42 Une facture émise garde le nom et l'adresse du client de son émission ; seuls les champs vides d'une adresse incomplète
-    peuvent encore être complétés. Enforced: `app.py` `freeze_client`, `load_doc`.
+    peuvent encore être complétés, sauf le contact. Enforced: `app.py` `freeze_client`, `load_doc`.
   - I19 Les valeurs passent en paramètres SQL. Seuls des noms fixés dans le code entrent dans le texte des requêtes.
     Enforced: `app.py` (toutes les requêtes `execute`).
   - I20 Les gabarits échappent les saisies ; `Markup` ne sert qu'aux QR codes générés. Enforced: `app.py` `qr_svg`, `invite`.
@@ -146,6 +163,7 @@ Déploiement en ligne :
   - I23 L'extension vient du contenu réel, jamais du nom envoyé. Enforced: `security.py` `save_receipt`, `_sniff`.
   - I24 Un justificatif est écrit et lu seulement dans le dossier du compte, sans écrasement.
     Enforced: `security.py` `save_receipt`, `app.py` `receipt`, `export_year`.
+  - I52 Un compte garde au plus 1 Go de justificatifs. Enforced: `security.py` `save_receipt`.
 - sinks: système de fichiers, réponse servie au navigateur
 
 ### S6 Espace administrateur et ligne de commande
@@ -182,6 +200,8 @@ Déploiement en ligne :
   - I37 Les anciennes sauvegardes ne sont effacées qu'après une sauvegarde du jour réussie, et tout échec est signalé.
     Enforced: `deploy/zikos-backup` `set -euo pipefail`, `finish`.
   - I35 Le SMTP est toujours chiffré avec un certificat vérifié. Enforced: `mailer.py` `send`.
+  - I43 Sans Cloudflare, nginx remplace les en-têtes `X-Forwarded-*` du visiteur, ne répond qu'au nom de domaine
+    et refuse `/admin`. Enforced: `deploy/https.sh`.
 - sinks: commandes root, kDrive, réseau
 
 ### S9 Dépendances et publication
@@ -190,6 +210,8 @@ Déploiement en ligne :
 - input: versions résolues à l'installation, actions GitHub, tag `v*`
 - invariants:
   - I36 Une version n'est publiée que depuis un tag `v*`. Enforced: `.github/workflows/build.yml` `on.push.tags`.
+  - I53 Les actions GitHub sont fixées par leur hash, et la compilation n'a pas de droit d'écriture sur le dépôt.
+    Enforced: `.github/workflows/build.yml` `permissions`.
 - sinks: exécutables téléchargés par les utilisateurs, code exécuté sur le serveur
 
 ## Global invariants
