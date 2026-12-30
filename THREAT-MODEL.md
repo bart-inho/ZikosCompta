@@ -14,9 +14,10 @@ Ne sont pas livrés : `tests/`, `assets/make_icon.py`.
 Déploiement en ligne :
 - **Actuel** (`deploy/README.md`) : Raspberry Pi, gunicorn sur `127.0.0.1:8000`, un seul worker, derrière Cloudflare
   Tunnel et une application Cloudflare Access (liste d'e-mails). Aucun port ouvert sur Internet.
-- **Envisagé** (assumed) : petit VPS partageant le même code. Le tunnel peut y être conservé. Sinon, il faut un proxy HTTPS
-  qui termine TLS, met en tampon le corps des requêtes et fixe lui-même `X-Forwarded-For`, avec `ZIKOS_PROXIES` égal
-  au nombre exact de proxys. Le port 8000 reste sur la boucle locale. `deploy/setup.sh` n'autorise SSH que depuis
+- **Envisagé** (assumed) : petit VPS partageant le même code. Le tunnel peut y être conservé. Sinon, `deploy/https.sh` place
+  nginx devant l'app : il termine TLS, met en tampon le corps des requêtes et fixe lui-même `X-Forwarded-For`, avec
+  `ZIKOS_PROXIES=1`. P1 atteint alors directement les pages publiques, sauf `/admin`, joignable
+  seulement par un tunnel SSH. Le port 8000 reste sur la boucle locale. `deploy/setup.sh` n'autorise SSH que depuis
   les réseaux privés et Tailscale. Avec `--vps`, SSH est ouvert à Internet, par clé uniquement et limité par `ufw limit`.
 
 ## Principals
@@ -182,6 +183,8 @@ Déploiement en ligne :
   - I37 Les anciennes sauvegardes ne sont effacées qu'après une sauvegarde du jour réussie, et tout échec est signalé.
     Enforced: `deploy/zikos-backup` `set -euo pipefail`, `finish`.
   - I35 Le SMTP est toujours chiffré avec un certificat vérifié. Enforced: `mailer.py` `send`.
+  - I43 Sans Cloudflare, nginx remplace les en-têtes `X-Forwarded-*` du visiteur, ne répond qu'au nom de domaine
+    et refuse `/admin`. Enforced: `deploy/https.sh`.
 - sinks: commandes root, kDrive, réseau
 
 ### S9 Dépendances et publication

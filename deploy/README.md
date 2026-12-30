@@ -1,6 +1,9 @@
-# Héberger ZikosCompta (Raspberry Pi ou VPS, derrière Cloudflare Tunnel et Access)
+# Héberger ZikosCompta (Raspberry Pi ou VPS)
 
-Il te faut : un Raspberry Pi ou un VPS sous Debian, un nom de domaine géré chez Cloudflare (gratuit) et une clé SSH.
+Deux façons de rendre l'app accessible : Cloudflare Tunnel et Access (aucun port web ouvert, à préférer chez soi), ou
+directement en HTTPS sur un VPS (étape 5 bis).
+
+Il te faut : un Raspberry Pi ou un VPS sous Debian, un nom de domaine (géré chez Cloudflare, gratuit, pour le tunnel) et une clé SSH.
 
 1. **Système** : Raspberry Pi OS Lite avec SSH par clé. Depuis un Mac, `deploy/flash.sh /dev/diskN` écrit la carte SD
    (Pi 32 bits, utilisateur `zikos`, puis `ssh zikos@zikos.local`). Sinon, Raspberry Pi Imager avec ta clé SSH.
@@ -18,6 +21,12 @@ Il te faut : un Raspberry Pi ou un VPS sous Debian, un nom de domaine géré che
 5. **Cloudflare Tunnel** : installe le paquet `cloudflared`, puis `sudo cloudflared service install <TOKEN>`.
    Route `ton-domaine.ch` → `http://localhost:8000`, puis une application Access avec une politique par e-mail.
    Un compte de l'app ne sert à rien sans une adresse autorisée dans Access, et inversement.
+   **5 bis. Sans Cloudflare, sur un VPS** : fais pointer le domaine vers le VPS (enregistrement A seulement, pas de AAAA),
+   ouvre les ports 80 et 443 dans le pare-feu de l'hébergeur, puis `sudo bash /opt/zikos/deploy/https.sh ton-domaine.ch`.
+   Le script installe nginx et un certificat Let's Encrypt. La page de connexion devient visible de tout
+   Internet : la seule barrière est alors celle de l'app (mot de passe + 2FA ou passkey, limites de tentatives). `/admin`
+   reste fermé au public (étape 7). Ne fais
+   passer le domaine par aucun autre proxy, l'app ne verrait plus la vraie adresse des visiteurs.
 6. **Comptes** (chacun a sa base et ses justificatifs dans `/var/lib/zikos/data/users/<id>/`) :
 
    ```bash
@@ -30,6 +39,10 @@ Il te faut : un Raspberry Pi ou un VPS sous Debian, un nom de domaine géré che
    ```bash
    cd /opt/zikos && sudo -u zikosapp env ZIKOS_HOME=/var/lib/zikos venv/bin/python manage.py admin <nom>
    ```
+
+   Installé avec `https.sh`, `/admin` répond 404 en public. Ouvre un tunnel SSH depuis ton ordinateur,
+   `ssh -N -L 8000:127.0.0.1:8000 <utilisateur>@<serveur>`, puis `http://localhost:8000/admin` dans Chrome ou Firefox
+   (Safari refuse le cookie sécurisé hors HTTPS).
 
    Il liste les comptes, les sessions et les connexions (90 jours), invite, déconnecte, bloque et demande un nouveau
    mot de passe. Il ne montre aucune donnée comptable.
@@ -59,7 +72,7 @@ dernière écrase l'autre).
 2. Copie `/var/lib/zikos` en entier. Une sauvegarde ne suffit pas, elle ne contient pas `secret.key`. Copie aussi
    `/etc/zikos.env` et `/etc/zikos-backup.pub`, et refais le remote rclone `kdrive`. Le dossier de données doit appartenir à
    `zikosapp`, et `/etc/zikos.env` à root en mode 600.
-3. Démarre `zikos` sur le nouveau, vérifie-le, puis fais pointer la route du tunnel vers lui. Garde le même domaine, les
+3. Démarre `zikos` sur le nouveau, vérifie-le, puis fais pointer la route du tunnel (ou le DNS, étape 5 bis) vers lui. Garde le même domaine, les
    passkeys y sont liées.
 
 Retour en arrière : même chose dans l'autre sens. Dès qu'une saisie est faite sur le nouveau, il faut aussi recopier les données.
