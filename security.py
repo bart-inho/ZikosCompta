@@ -511,7 +511,8 @@ def check_second_factor(con, user, code, recovery_only=False):
     if not code:
         return False
     if code.isascii() and code.isdigit() and len(code) == 6:
-        if recovery_only:
+        # Profil créé en mode local : pas de clé 2FA, et un code calculé sur une clé vide serait connu de tous
+        if recovery_only or not user["totp_secret"]:
             return False
         totp = pyotp.TOTP(user["totp_secret"])
         step_now = int(time.time()) // 30

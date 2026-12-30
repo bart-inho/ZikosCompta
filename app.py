@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS lines (
   id INTEGER PRIMARY KEY, doc_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
   pos INTEGER, description TEXT, qty REAL, unit_price REAL, category TEXT DEFAULT 'prestation');
 CREATE INDEX IF NOT EXISTS lines_doc ON lines (doc_id);
+CREATE INDEX IF NOT EXISTS documents_client ON documents (client_id);
 -- Recettes sans facture émise : le payeur envoie un décompte (SUISA, plateforme de cours, cachet…).
 -- gross = montant brut, fee = commission retenue par le payeur (comptée en frais), versé = gross - fee.
 CREATE TABLE IF NOT EXISTS incomes (
