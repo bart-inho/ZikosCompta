@@ -101,6 +101,8 @@ def invite(con, hours):
     link = admin.new_invite(con, hours)
     con.commit()
     print(f"Lien d'invitation (usage unique, valable {hours} h) :\n\n  {link}\n")
+    if not os.environ.get("ZIKOS_URL"):
+        print("ZIKOS_URL n'est pas défini : si ton site a une autre adresse, relance avec ZIKOS_URL=https://ton-domaine.ch.\n")
     print("Envoie-le à une seule personne. Derrière Cloudflare Access, son e-mail doit aussi y être autorisé.")
 
 
@@ -121,15 +123,28 @@ def list_invites(con):
         print(f"{fmt(r['created'])}  {state}")
 
 
+def revoke_admin_links(con, user):
+    """Administrateur réinitialisé ou supprimé : les liens qu'il a pu créer (ou un voleur à sa place) ne valent plus."""
+    if user["role"] == "admin":
+        con.execute("UPDATE invites SET expires=0 WHERE used_at IS NULL")
+        con.execute("DELETE FROM resets")
+        print("Invitations et liens de nouveau mot de passe en attente annulés.")
+
+
 def reset(con, name):
     user = find(con, name)
     pw = generate_password_hash(ask_password())
     secret, plain, hashed = S.new_user_secrets()
-    con.execute("UPDATE users SET pw_hash=?, totp_secret=?, last_totp_step=0, recovery=?, must_change=0 WHERE id=?",
-                (pw, secret, hashed, user["id"]))
+    # Une personne qui a pris le compte a pu y mettre son adresse
+    email = input(f"E-mail d'alerte [{user['email'] or 'aucun'}] (Entrée : inchangé) : ").strip()[:254] or user["email"]
+    if email and not mailer.EMAIL_RE.match(email):
+        sys.exit("Adresse e-mail invalide. Rien n'a été changé.")
+    con.execute("UPDATE users SET pw_hash=?, totp_secret=?, last_totp_step=0, recovery=?, must_change=0, email=? WHERE id=?",
+                (pw, secret, hashed, email, user["id"]))
     # Réinitialisation = appareil perdu ou compte compromis : les passkeys sont révoquées aussi
     n = con.execute("DELETE FROM passkeys WHERE user_id=?", (user["id"],)).rowcount
     con.execute("DELETE FROM resets WHERE user_id=?", (user["id"],))
+    revoke_admin_links(con, user)
     S.revoke_sessions(con, user["id"])
     S.event(con, "password_reset", user["id"], "en ligne de commande")
     con.commit()
@@ -152,6 +167,7 @@ def delete(con, name):
         print(f"Données mises de côté dans {dest}")
     for t in ("passkeys", "sessions", "events", "resets"):
         con.execute(f"DELETE FROM {t} WHERE user_id=?", (user["id"],))
+    revoke_admin_links(con, user)
     con.execute("DELETE FROM users WHERE id=?", (user["id"],))
     con.commit()
     print("Compte supprimé.")

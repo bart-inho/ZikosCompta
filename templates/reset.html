@@ -24,8 +24,15 @@
     <input id="password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="200">
     <label for="password2">Confirmer le mot de passe</label>
     <input id="password2" name="password2" type="password" autocomplete="new-password" required minlength="12" maxlength="200">
+    {% if needs_recovery %}
+    <p class="muted">Ton compte a une passkey : il faut un code de secours, le code 2FA ne suffit pas. Tes passkeys seront
+      supprimées, tu les ajouteras à nouveau dans Réglages.</p>
+    <label for="code">Code de secours (usage unique)</label>
+    <input id="code" name="code" autocomplete="off" required maxlength="20">
+    {% else %}
     <label for="code">Code 2FA à 6 chiffres (ou code de secours)</label>
     <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="20">
+    {% endif %}
     <p><button>Enregistrer</button></p>
   </form>
   {% endif %}

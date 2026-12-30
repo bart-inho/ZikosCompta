@@ -8,6 +8,7 @@ Depuis l'app : Réglages → Importer depuis ClubDesk. En ligne de commande :
 """
 import csv
 import io
+import math
 import sqlite3
 import sys
 from datetime import datetime, timedelta
@@ -17,6 +18,7 @@ EXP_MAP = {"6210": "carburant", "4450": "transport", "4452": "repas", "6000": "l
 # Classe d'amortissement des immobilisations importées (plan comptable PME)
 ASSET_MAP = {"1520": "informatique", "1510": "mobilier"}
 COLUMNS = ("Date", "Justificatif", "Type", "Texte", "Débit (Numéro)", "Crédit (Numéro)", "Montant (CHF)")
+MAX_ROWS = 5000  # au-delà, chaque page du compte ralentirait tout le serveur
 INTRO_FACTURE = "Pour le paiement de la facture dans le délai fixé, nous vous remercions d'avance."
 
 
@@ -25,11 +27,17 @@ class ImportRefused(ValueError):
 
 
 def iso(d):
-    return datetime.strptime(d.strip(), "%d.%m.%Y").date().isoformat()
+    day = datetime.strptime(d.strip(), "%d.%m.%Y").date()
+    if not 1900 <= day.year <= 2100:
+        raise ValueError("date")
+    return day.isoformat()
 
 
 def amount(s):
-    return float(s.replace("'", "").strip()) if s and s.strip() else 0.0
+    v = float(s.replace("'", "").strip()) if s and s.strip() else 0.0
+    if not math.isfinite(v):
+        raise ValueError("montant")
+    return v
 
 
 def split(text):
@@ -60,8 +68,12 @@ def import_csv(con, text):
 
     invoices, payments, expenses = {}, {}, []
     try:
-        for r in reader:
+        for n, r in enumerate(reader, 1):
+            if n > MAX_ROWS:
+                raise ImportRefused(f"Fichier trop long : {MAX_ROWS} lignes au maximum.")
             j, typ, text_ = (r["Justificatif"] or "").strip(), r["Type"] or "", r["Texte"] or ""
+            if len(j) > 30 or len(text_) > 500:
+                raise ImportRefused("Ligne trop longue : 30 caractères pour le justificatif et 500 pour le texte au maximum.")
             cr, val = r["Crédit (Numéro)"] or "", amount(r["Montant (CHF)"])
             if j.startswith("Z-"):
                 payments[j[2:]] = iso(r["Date"])
