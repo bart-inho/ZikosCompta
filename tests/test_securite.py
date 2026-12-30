@@ -360,7 +360,7 @@ link = re.search(r"/nouveau-mot-de-passe/[\w-]+", mails[0][2])[0]
 check("différent" in v.post(link, password=THIRD, password2=THIRD, code=code("zoe")).text, "même mot de passe refusé")
 check(v.post(link, password=PW, password2=PW, code="000000").status_code == 400, "le lien seul ne suffit pas")
 con.execute("UPDATE users SET totp_secret='' WHERE id=?", (uid,))
-check(v.post(link, password=PW, password2=PW, code=pyotp.TOTP("").now()).status_code == 400, "compte sans clé 2FA : aucun code valable")
+check(v.post(link, password=PW, password2=PW, code="123456").status_code == 400, "compte sans clé 2FA : aucun code valable")
 con.execute("UPDATE users SET totp_secret=? WHERE id=?", (SECRET["zoe"], uid))
 check("Mot de passe changé" in v.post(link, password=PW, password2=PW, code=code("zoe")).text, "réinitialisation avec 2FA")
 check(v.get(link).status_code == 404 and not b.inside(), "lien à usage unique, sessions fermées")
