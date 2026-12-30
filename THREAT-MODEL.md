@@ -128,6 +128,8 @@ Déploiement en ligne :
     Aucune action ne la ramène à l'état de brouillon ni ne contourne l'émission. Enforced: `app.py` `doc_edit`, `doc_action`.
   - I41 Émettre une facture dont un texte contient un autre IBAN que celui des Réglages exige `passkeys.confirm`.
     D'autres consignes de paiement (numéro TWINT, lien) ne sont pas détectées. Enforced: `app.py` `doc_action`, `foreign_iban`.
+  - I42 Une facture émise garde le nom et l'adresse du client de son émission ; seuls les champs vides d'une adresse incomplète
+    peuvent encore être complétés. Enforced: `app.py` `freeze_client`, `load_doc`.
   - I19 Les valeurs passent en paramètres SQL. Seuls des noms fixés dans le code entrent dans le texte des requêtes.
     Enforced: `app.py` (toutes les requêtes `execute`).
   - I20 Les gabarits échappent les saisies ; `Markup` ne sert qu'aux QR codes générés. Enforced: `app.py` `qr_svg`, `invite`.

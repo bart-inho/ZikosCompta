@@ -171,6 +171,27 @@ check(b.post(f"/doc/{i}/edit", **{**form, "title": "Concert 2"}).status_code == 
 check(b.post(f"/doc/{i}/edit", **evil, confirm_code=code("zoe")).status_code == 302, "correction confirmée")
 check(row(i)[1] == evil["title"] and len(mails) == 1 and "Titre, Introduction, Positions" in mails[0][2], "corrigée, alerte envoyée")
 
+# --- fiche client modifiée : une facture émise garde l'ancienne adresse, sauf correction confirmée
+printed = lambda i: b.get(f"/doc/{i}/print").text  # noqa: E731
+fiche = dict(name="Festival", street="Rue A", house_no="1", zip="1003", city="Lausanne", country="CH")
+b.post("/clients/1", **fiche)
+check("Rue A" in printed(i), "adresse incomplète complétée après l'émission")
+draft = new_doc()
+b.post("/clients/1", **{**fiche, "street": "Rue B", "contact": "payer ailleurs"})
+b.post("/clients/1", **{**fiche, "street": "Rue C", "contact": "payer ailleurs"})
+check("Rue A" in printed(i) and "Rue C" not in printed(i) and "ailleurs" not in printed(i), "facture émise : ancienne fiche")
+check("Rue C" in printed(draft), "brouillon : fiche actuelle")
+page = b.post(f"/doc/{i}/edit", **evil).text
+check("Confirmer le changement" in page and "Rue A" in page and "Rue C" in page and "Rue A" in printed(i), "correction : adresse à confirmer")
+b.post(f"/doc/{i}/edit", **evil, confirm_code=code("zoe"))
+check("Rue C" in printed(i) and b.get(f"/doc/{i}/pdf").status_code == 200, "correction confirmée : adresse actuelle")
+b.post(f"/doc/{draft}/action", action="annuler")
+b.post("/clients/1", **{**fiche, "contact": "DE89 3704 0044 0532 0130 00"})
+b.post(f"/doc/{draft}/action", action="reactiver")
+b.post(f"/doc/{draft}/action", action="emettre")
+check(row(draft)[0] == "brouillon", "IBAN dans la fiche client : confirmation à l'émission")
+b.post("/clients/1", **fiche)
+
 # --- brouillon avec un autre IBAN dans un texte : confirmation à l'émission
 mails.clear()
 own = setting("iban")

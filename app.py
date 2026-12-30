@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS documents (
   number TEXT, client_id INTEGER REFERENCES clients(id), title TEXT,
   doc_date TEXT, due_date TEXT, event_date TEXT, intro TEXT,
   status TEXT NOT NULL DEFAULT 'brouillon',            -- facture: brouillon/envoyee/payee/annulee ; devis: brouillon/envoye/accepte/refuse
-  paid_date TEXT, source_id INTEGER, lang TEXT DEFAULT 'fr', payee TEXT);
+  paid_date TEXT, source_id INTEGER, lang TEXT DEFAULT 'fr', payee TEXT, client TEXT);
 CREATE TABLE IF NOT EXISTS lines (
   id INTEGER PRIMARY KEY, doc_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
   pos INTEGER, description TEXT, qty REAL, unit_price REAL, category TEXT DEFAULT 'prestation');
@@ -76,7 +76,8 @@ CREATE TABLE IF NOT EXISTS years (year INTEGER PRIMARY KEY, opening_bank REAL DE
 ADDED_COLUMNS = {"expenses": {"supplier": "TEXT", "asset_class": "TEXT", "disposed": "TEXT", "disposal": "TEXT"},
                  "years": {"closing_bank": "REAL"},
                  # payee : coordonnées et IBAN figés (JSON), voir freeze_payee ; NULL = réglages actuels
-                 "documents": {"lang": "TEXT DEFAULT 'fr'", "payee": "TEXT"}}
+                 # client : nom et adresse du client figés (JSON), voir freeze_client ; NULL = fiche actuelle
+                 "documents": {"lang": "TEXT DEFAULT 'fr'", "payee": "TEXT", "client": "TEXT"}}
 # Amortissement dégressif sur la valeur comptable : taux annuels de l'AFC (notice A 1995, entreprises commerciales).
 # Méthode linéaire (sur le prix d'achat) : la moitié de ces taux. Libellés : i18n.ASSET_CLASSES.
 ASSET_RATES = {
@@ -302,6 +303,19 @@ def freeze_payee(s):
                      (json.dumps({**now, **json.loads(d["payee"] or "{}")}, ensure_ascii=False), d["id"]))
 
 
+CLIENT_KEYS = ("name", "contact", "street", "house_no", "zip", "city", "country")  # imprimés sur les documents
+
+
+def freeze_client(c):
+    """À appeler juste avant de modifier une fiche client, avec l'ancienne fiche : ses factures déjà émises la gardent.
+    Adresse incomplète (client importé) : les champs vides ne sont pas figés, on peut encore les compléter."""
+    now = {k: c[k] or "" for k in CLIENT_KEYS if c[k] or (c["zip"] and c["city"])}
+    for d in db().execute("SELECT id, client FROM documents WHERE client_id=? AND kind='facture' AND status!='brouillon'",
+                          (c["id"],)).fetchall():
+        db().execute("UPDATE documents SET client=? WHERE id=?",
+                     (json.dumps({**now, **json.loads(d["client"] or "{}")}, ensure_ascii=False), d["id"]))
+
+
 def doc_settings(d):
     """Réglages à utiliser pour ce document : ceux de son émission s'ils ont changé depuis."""
     return {**settings(), **json.loads(d["payee"] or "{}")}
@@ -446,6 +460,8 @@ def client_edit(cid=None):
     if request.method == "POST":
         f = request.form
         vals = [f.get(k, "").strip() for k in ("name", "contact", "street", "house_no", "zip", "city", "country", "email")]
+        if c:
+            freeze_client(c)
         if cid:
             db().execute("UPDATE clients SET name=?,contact=?,street=?,house_no=?,zip=?,city=?,country=?,email=? WHERE id=?", vals + [cid])
         else:
@@ -507,7 +523,7 @@ def doc_edit(kind=None, did=None):
                 return passkeys.confirm_page(url_for("doc_edit", did=did), changes, problem, f.items(multi=True),
                                              cancel=url_for("doc_view", did=did))
         if d:
-            db().execute("UPDATE documents SET client_id=?,title=?,doc_date=?,due_date=?,event_date=?,intro=?,lang=? WHERE id=?", fields + (did,))
+            db().execute("UPDATE documents SET client_id=?,title=?,doc_date=?,due_date=?,event_date=?,intro=?,lang=?,client=NULL WHERE id=?", fields + (did,))
         else:
             cur = db().execute("INSERT INTO documents (kind,client_id,title,doc_date,due_date,event_date,intro,lang) VALUES (?,?,?,?,?,?,?,?)", (kind,) + fields)
             did = cur.lastrowid
@@ -532,21 +548,23 @@ def doc_edit(kind=None, did=None):
 
 def doc_changes(d, fields, rows):
     """[(libellé, avant, après)] entre une facture enregistrée et le formulaire (fields et rows de doc_edit)."""
-    def client(cid):
-        c = db().execute("SELECT name FROM clients WHERE id=?", (cid,)).fetchone()
-        return c and c["name"]
+    def address(c):
+        return "\n".join(str(c[k]) for k in CLIENT_KEYS if c[k]) if c else ""
 
     def text(lines):
         return "\n".join(f"{desc} : {qty:g} × {price:.2f} ({LINE_CATS[cat]})" for desc, qty, price, cat in lines)
 
-    keys = {"client_id": "Client", "title": "Titre", "doc_date": "Date", "due_date": "Échéance",
+    # La correction reprend la fiche actuelle du client : son adresse compte aussi comme un changement
+    before = address(load_doc(d["id"])[1])
+    after = address(db().execute("SELECT * FROM clients WHERE id=?", (fields[0],)).fetchone())
+    out = [("Client", before, after)] if before != after or str(d["client_id"] or "") != str(fields[0] or "") else []
+    keys = {"title": "Titre", "doc_date": "Date", "due_date": "Échéance",
             "event_date": "Date de l'événement", "intro": "Introduction", "lang": "Langue"}
-    out = []
-    for (k, label), new in zip(keys.items(), fields):
+    for (k, label), new in zip(keys.items(), fields[1:]):
         # Texte comparé sans tenir compte des fins de ligne : le navigateur envoie \r\n
         old, new = ("\n".join(str(v or "").splitlines()) for v in (d[k], new))
         if old != new:
-            out.append((label, client(old), client(new)) if k == "client_id" else (label, old, new))
+            out.append((label, old, new))
     lines = [tuple(r) for r in db().execute(
         "SELECT description,qty,unit_price,category FROM lines WHERE doc_id=? ORDER BY pos", (d["id"],))]
     if lines != rows:
@@ -579,6 +597,8 @@ def load_doc(did):
     c = db().execute("SELECT * FROM clients WHERE id=?", (d["client_id"],)).fetchone()
     if c:  # adresse pas encore complétée (client importé) : vide, pas « None » sur la facture
         c = {k: c[k] or "" for k in c.keys()}
+        if d["status"] != "brouillon":
+            c.update(json.loads(d["client"] or "{}"))
     lines = db().execute("SELECT * FROM lines WHERE doc_id=? ORDER BY pos", (did,)).fetchall()
     return d, c, lines
 
@@ -613,7 +633,7 @@ def doc_action(did):
         if not d["number"]:
             kind = "invoice" if d["kind"] == "facture" else "quote"
             prefix = settings().get("prefix_" + kind, "")
-            db().execute("UPDATE documents SET number=?, payee=NULL WHERE id=?", (f"{prefix}{next_number('next_' + kind)}", did))
+            db().execute("UPDATE documents SET number=?, payee=NULL, client=NULL WHERE id=?", (f"{prefix}{next_number('next_' + kind)}", did))
         db().execute("UPDATE documents SET status=? WHERE id=?", ("envoyee" if d["kind"] == "facture" else "envoye", did))
     elif a == "payee" and d["status"] == "envoyee":
         db().execute("UPDATE documents SET status='payee', paid_date=? WHERE id=?", (request.form.get("paid_date") or date.today().isoformat(), did))
