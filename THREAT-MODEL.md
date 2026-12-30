@@ -124,6 +124,10 @@ Déploiement en ligne :
   - I17 La base ouverte dépend seulement de l'identifiant de la session, jamais d'une valeur de la requête.
     Enforced: `app.py` `db`, `user_dir`.
   - I18 Une facture émise garde l'IBAN, le titulaire, la référence et la formule de politesse de son émission. Enforced: `app.py` `freeze_payee`, `doc_settings`.
+  - I40 En ligne, le contenu d'une facture émise ne change qu'avec `passkeys.confirm`, et une facture payée ne change pas.
+    Aucune action ne la ramène à l'état de brouillon ni ne contourne l'émission. Enforced: `app.py` `doc_edit`, `doc_action`.
+  - I41 Émettre une facture dont un texte contient un autre IBAN que celui des Réglages exige `passkeys.confirm`.
+    D'autres consignes de paiement (numéro TWINT, lien) ne sont pas détectées. Enforced: `app.py` `doc_action`, `foreign_iban`.
   - I19 Les valeurs passent en paramètres SQL. Seuls des noms fixés dans le code entrent dans le texte des requêtes.
     Enforced: `app.py` (toutes les requêtes `execute`).
   - I20 Les gabarits échappent les saisies ; `Markup` ne sert qu'aux QR codes générés. Enforced: `app.py` `qr_svg`, `invite`.

@@ -139,6 +139,51 @@ page = b.get("/reglages").text
 fields = {k: re.search(rf'name="{k}"[^>]*>([^<]*)<', page)[1] for k in ("intro_facture", "intro_devis")}
 check(b.post("/reglages", **{k: v.replace("&#39;", "'") for k, v in fields.items()}).status_code == 302, "textes inchangés : pas de confirmation")
 
+# --- facture émise : verrouillée, « Corriger » demande une confirmation et envoie une alerte
+row = lambda i: db.execute("SELECT status, title FROM documents WHERE id=?", (i,)).fetchone()  # noqa: E731
+db.execute("INSERT INTO clients (id, name) VALUES (1, 'Festival')")
+form = dict(client_id="1", title="Concert", doc_date="2026-05-01", due_date="2026-06-15", lang="fr", intro="Bonjour",
+            l_desc="Set", l_qty="1", l_price="250", l_cat="prestation")
+new_doc = lambda **kw: int(b.post("/doc/new/facture", **{**form, **kw}).location.rsplit("/", 1)[1])  # noqa: E731
+mails.clear()
+i = new_doc()
+b.post(f"/doc/{i}/edit", **{**form, "title": "Concert 2"})
+check(row(i)[1] == "Concert 2", "brouillon : modification libre")
+b.post(f"/doc/{i}/action", action="payee")
+check(row(i)[0] == "brouillon", "un brouillon ne devient pas payé sans être émis")
+b.post(f"/doc/{i}/action", action="emettre")
+check(row(i)[0] == "envoyee" and not mails, "émission sans confirmation")
+check("Corriger cette facture" in b.get(f"/doc/{i}").text, "bouton Corriger")
+evil = {**form, "title": "Payer sur un autre compte", "intro": "Bonjour\r\nligne 2", "l_price": "300"}
+page = b.post(f"/doc/{i}/edit", **evil).text
+check("Confirmer le changement" in page and "300.00" in page and f'href="/doc/{i}"' in page, "page de confirmation avec avant / après")
+check("incorrect" in b.post(f"/doc/{i}/edit", **evil, confirm_code="000000").text, "mauvais code refusé")
+con.execute("DELETE FROM login_attempts")
+b.post(f"/doc/{i}/action", action="payee")
+b.post(f"/doc/{i}/action", action="impayee")
+b.post(f"/doc/{i}/edit", **evil)
+b.post(f"/doc/{i}/action", action="annuler")
+b.post(f"/doc/{i}/edit", **evil)
+b.post(f"/doc/{i}/action", action="reactiver")
+b.post(f"/doc/{i}/edit", **evil)
+check(tuple(row(i)) == ("envoyee", "Concert 2") and not mails, "ni l'annulation du paiement ni la réactivation n'ouvrent le verrou")
+check(b.post(f"/doc/{i}/edit", **{**form, "title": "Concert 2"}).status_code == 302 and not mails, "rien de changé : pas de confirmation")
+check(b.post(f"/doc/{i}/edit", **evil, confirm_code=code("zoe")).status_code == 302, "correction confirmée")
+check(row(i)[1] == evil["title"] and len(mails) == 1 and "Titre, Introduction, Positions" in mails[0][2], "corrigée, alerte envoyée")
+
+# --- brouillon avec un autre IBAN dans un texte : confirmation à l'émission
+mails.clear()
+own = setting("iban")
+i = new_doc(intro=f"Compte : {own}")
+b.post(f"/doc/{i}/action", action="emettre")
+check(row(i)[0] == "envoyee", "son propre IBAN : pas de confirmation")
+for kw in (dict(intro=f"{own} ou DE89 3704 0044 0532 0130 00 merci"), dict(l_desc="Set, payer à gb82-west-1234-5698-7654-32")):
+    i = new_doc(**kw)
+    page = b.post(f"/doc/{i}/action", action="emettre").text
+    check(row(i)[0] == "brouillon" and ("DE89370400440532013000" in page or "GB82WEST12345698765432" in page), f"autre IBAN : {kw}")
+b.post(f"/doc/{i}/action", action="emettre", confirm_code=code("zoe"))
+check(row(i)[0] == "envoyee" and len(mails) == 1 and "autre IBAN" in mails[0][2], "émission confirmée, alerte envoyée")
+
 # --- année hors limites : refusée au lieu de bloquer l'app
 db.execute("INSERT INTO expenses (number, exp_date, description, category, amount, asset_class) VALUES ('B-1','2026-01-02','x','investissement',900,'live')")
 check(b.get("/?year=999999999999").status_code == 404 and b.get("/?year=2027").status_code == 200, "année bornée")

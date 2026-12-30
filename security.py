@@ -89,6 +89,7 @@ EVENT_LABELS = {
     "account_created": "Compte créé", "password": "Mot de passe modifié", "password_reset": "Mot de passe réinitialisé",
     "reset_requested": "Nouveau mot de passe demandé", "email": "E-mail d'alerte modifié",
     "iban": "IBAN, données de paiement ou textes des factures modifiés", "personal": "Données personnelles modifiées",
+    "invoice": "Facture émise corrigée, ou émise avec un autre IBAN dans son texte",
     "passkey_added": "Passkey ajoutée", "passkey_deleted": "Passkey supprimée",
     "recovery": "Code de secours utilisé", "confirm_failed": "Confirmation refusée",
     "blocked": "Compte bloqué", "unblocked": "Compte débloqué",

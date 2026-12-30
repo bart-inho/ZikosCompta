@@ -467,22 +467,34 @@ def doc_edit(kind=None, did=None):
         f = request.form
         fields = (f["client_id"] or None, f["title"].strip(), f["doc_date"], f.get("due_date") or None,
                   f.get("event_date") or None, f.get("intro", ""), i18n.lang(f.get("lang")))
+        rows = []
+        for desc, qty, price, cat in zip(f.getlist("l_desc"), f.getlist("l_qty"), f.getlist("l_price"), f.getlist("l_cat")):
+            if not desc.strip():
+                continue
+            if cat not in LINE_CATS:
+                raise ValueError("catégorie")
+            rows.append((desc.strip(), float(qty or 1), float(price or 0), cat))
+        # Facture émise : le client l'a peut-être déjà ; une session volée ne doit pas pouvoir y changer le paiement
+        correction = d and kind == "facture" and d["status"] != "brouillon" and not security.LOCAL
+        if correction:
+            changes = doc_changes(d, fields, rows)
+            if not changes:
+                return redirect(url_for("doc_view", did=did))
+            problem = passkeys.confirm(auth_db(), f)
+            if problem is not None:
+                return passkeys.confirm_page(url_for("doc_edit", did=did), changes, problem, f.items(multi=True),
+                                             cancel=url_for("doc_view", did=did))
         if d:
             db().execute("UPDATE documents SET client_id=?,title=?,doc_date=?,due_date=?,event_date=?,intro=?,lang=? WHERE id=?", fields + (did,))
         else:
             cur = db().execute("INSERT INTO documents (kind,client_id,title,doc_date,due_date,event_date,intro,lang) VALUES (?,?,?,?,?,?,?,?)", (kind,) + fields)
             did = cur.lastrowid
         db().execute("DELETE FROM lines WHERE doc_id=?", (did,))
-        pos = 0
-        for desc, qty, price, cat in zip(f.getlist("l_desc"), f.getlist("l_qty"), f.getlist("l_price"), f.getlist("l_cat")):
-            if not desc.strip():
-                continue
-            if cat not in LINE_CATS:
-                raise ValueError("catégorie")
-            pos += 1
-            db().execute("INSERT INTO lines (doc_id,pos,description,qty,unit_price,category) VALUES (?,?,?,?,?,?)",
-                         (did, pos, desc.strip(), float(qty or 1), float(price or 0), cat))
+        for pos, row in enumerate(rows, 1):
+            db().execute("INSERT INTO lines (doc_id,pos,description,qty,unit_price,category) VALUES (?,?,?,?,?,?)", (did, pos) + row)
         db().commit()
+        if correction:
+            alert_invoice(f"La facture {d['number'] or ''}, déjà émise, a été corrigée : {', '.join(c[0] for c in changes)}.")
         return redirect(url_for("doc_view", did=did))
     lines = db().execute("SELECT * FROM lines WHERE doc_id=? ORDER BY pos", (did,)).fetchall() if did else []
     today = date.today()
@@ -494,6 +506,38 @@ def doc_edit(kind=None, did=None):
                 "intro": intros[lg], "lang": lg}
     cl = db().execute("SELECT * FROM clients ORDER BY name").fetchall()
     return render_template("doc_form.html", d=d, kind=kind, lines=lines, clients=cl, defaults=defaults, intros=intros)
+
+
+def doc_changes(d, fields, rows):
+    """[(libellé, avant, après)] entre une facture enregistrée et le formulaire (fields et rows de doc_edit)."""
+    def client(cid):
+        c = db().execute("SELECT name FROM clients WHERE id=?", (cid,)).fetchone()
+        return c and c["name"]
+
+    def text(lines):
+        return "\n".join(f"{desc} : {qty:g} × {price:.2f} ({LINE_CATS[cat]})" for desc, qty, price, cat in lines)
+
+    keys = {"client_id": "Client", "title": "Titre", "doc_date": "Date", "due_date": "Échéance",
+            "event_date": "Date de l'événement", "intro": "Introduction", "lang": "Langue"}
+    out = []
+    for (k, label), new in zip(keys.items(), fields):
+        # Texte comparé sans tenir compte des fins de ligne : le navigateur envoie \r\n
+        old, new = ("\n".join(str(v or "").splitlines()) for v in (d[k], new))
+        if old != new:
+            out.append((label, client(old), client(new)) if k == "client_id" else (label, old, new))
+    lines = [tuple(r) for r in db().execute(
+        "SELECT description,qty,unit_price,category FROM lines WHERE doc_id=? ORDER BY pos", (d["id"],))]
+    if lines != rows:
+        out.append(("Positions", text(lines), text(rows)))
+    return out
+
+
+def alert_invoice(what):
+    """Journal et e-mail après une confirmation sur une facture."""
+    con, uid = auth_db(), session["uid"]
+    security.event(con, "invoice", uid)
+    con.commit()
+    security.notify(con, uid, what)
 
 
 @app.route("/doc/<int:did>")
@@ -520,18 +564,28 @@ def doc_action(did):
     d = db().execute("SELECT * FROM documents WHERE id=?", (did,)).fetchone() or abort(404)
     a = request.form["action"]
     if a == "emettre":  # attribue le numéro définitif
+        if d["status"] != "brouillon":
+            return redirect(url_for("doc_view", did=did))
+        other = foreign_iban(did) if d["kind"] == "facture" and not security.LOCAL else None
+        if other:
+            problem = passkeys.confirm(auth_db(), request.form)
+            if problem is not None:
+                return passkeys.confirm_page(url_for("doc_action", did=did),
+                                             [("IBAN écrit dans le texte de la facture", settings()["iban"], other)],
+                                             problem, [("action", a)], cancel=url_for("doc_view", did=did))
+            alert_invoice(f"Une facture a été émise avec un autre IBAN que le tien dans son texte : {mask_iban(other)}.")
         if not d["number"]:
             kind = "invoice" if d["kind"] == "facture" else "quote"
             prefix = settings().get("prefix_" + kind, "")
             db().execute("UPDATE documents SET number=?, payee=NULL WHERE id=?", (f"{prefix}{next_number('next_' + kind)}", did))
         db().execute("UPDATE documents SET status=? WHERE id=?", ("envoyee" if d["kind"] == "facture" else "envoye", did))
-    elif a == "payee":
+    elif a == "payee" and d["status"] == "envoyee":
         db().execute("UPDATE documents SET status='payee', paid_date=? WHERE id=?", (request.form.get("paid_date") or date.today().isoformat(), did))
-    elif a == "impayee":
+    elif a == "impayee" and d["status"] == "payee":
         db().execute("UPDATE documents SET status='envoyee', paid_date=NULL WHERE id=?", (did,))
     elif a == "annuler":
         db().execute("UPDATE documents SET status='annulee' WHERE id=?", (did,))
-    elif a in ("accepte", "refuse"):
+    elif a in ("accepte", "refuse") and d["kind"] == "devis":
         db().execute("UPDATE documents SET status=? WHERE id=?", (a, did))
     elif a == "reactiver" and d["status"] == "annulee":
         # Facture annulée par erreur : de nouveau envoyée (ou brouillon si elle n'a jamais été numérotée)
@@ -1070,12 +1124,34 @@ def report_pdf(kind):
 
 
 # ---------------------------------------------------------------- Réglages
+def iban_key_ok(v):
+    """Clé de contrôle (mod 97) d'un IBAN en majuscules et sans espaces."""
+    return int("".join(str(int(ch, 36)) for ch in v[4:] + v[:4])) % 97 == 1
+
+
+def foreign_iban(did):
+    """Premier IBAN écrit dans les textes de ce document qui n'est pas celui des Réglages, sinon None."""
+    d, c, lines = load_doc(did)
+    text = "\n".join(str(v or "") for v in (d["title"], d["event_date"], d["intro"], *(l["description"] for l in lines),
+                                           *(dict(c).values() if c else ()))).upper()
+    own = re.sub(r"\W", "", settings()["iban"]).upper()
+    # (?=...) : aussi les IBAN qui suivent de près un autre
+    for m in re.finditer(r"(?=([A-Z]{2}[\W_]*[0-9][\W_]*[0-9](?:[\W_]*[0-9A-Z]){11,30}))", text):
+        v = re.sub(r"[\W_]", "", m[1])
+        if own and v.startswith(own):
+            continue
+        for n in range(15, len(v) + 1):  # la longueur dépend du pays
+            if sum(ch.isdigit() for ch in v[:n]) >= 10 and iban_key_ok(v[:n]):
+                return v[:n]
+    return None
+
+
 def iban_problem(iban):
     """Message d'erreur si l'IBAN ne peut pas servir sur une QR-facture, sinon None."""
     v = iban.replace(" ", "").upper()
     if not re.fullmatch(r"(CH|LI)\d{7}[0-9A-Z]{12}", v):
         return "IBAN : un IBAN suisse ou liechtensteinois de 21 caractères (CH.. .... .... .... .... .)."
-    if int("".join(str(int(ch, 36)) for ch in v[4:] + v[:4])) % 97 != 1:
+    if not iban_key_ok(v):
         return "IBAN : la clé de contrôle ne correspond pas (faute de frappe ?)."
     if 30000 <= int(v[4:9]) <= 31999:
         return "IBAN : c'est un QR-IBAN (il exige une référence QR) ; utilise l'IBAN normal du compte."

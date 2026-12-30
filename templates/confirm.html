@@ -13,6 +13,6 @@
   </table>
   <p class="muted">Rien n'est encore enregistré.</p>
   {% include "_confirm.html" %}
-  <p><a href="{{ url_for('settings_page') }}">Annuler</a></p>
+  <p><a href="{{ cancel or url_for('settings_page') }}">Annuler</a></p>
 </form>
 {% endblock %}

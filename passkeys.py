@@ -101,9 +101,9 @@ def confirm(con, form):
             else "Code 2FA incorrect.")
 
 
-def confirm_page(action, changes, error="", fields=()):
+def confirm_page(action, changes, error="", fields=(), cancel=None):
     """Page « confirme ces changements ». changes : [(libellé, avant, après)] ; fields : [(nom, valeur)] à renvoyer."""
-    return render_template("confirm.html", action=action, changes=changes, error=error,
+    return render_template("confirm.html", action=action, changes=changes, error=error, cancel=cancel,
                            fields=[(k, v) for k, v in fields if k not in ("csrf_token", "confirm_pk", "confirm_code")])
 
 

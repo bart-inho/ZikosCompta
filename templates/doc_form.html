@@ -38,6 +38,8 @@
       <span class="muted">Astuce : « Défraiement » pour CFF, per diem, carburant refacturés.</span></td>
       <td class="n tot w" data-l="Total CHF" id="total"></td><td></td></tr>
   </table>
+  {% if not local and d and kind == 'facture' and d.status != 'brouillon' %}<p class="muted">Cette facture est déjà émise :
+    tu devras confirmer la correction, et un e-mail d'alerte sera envoyé.</p>{% endif %}
   <p><button>Enregistrer</button></p>
 </form>
 {% endblock %}

@@ -171,7 +171,7 @@ textarea { min-height:76px; resize:vertical; }
 [hidden] { display:none !important; }
 
 /* ---------- confirmation, espace admin ---------- */
-table.diff td { white-space:normal; overflow-wrap:anywhere; }
+table.diff td { white-space:pre-line; overflow-wrap:anywhere; }
 details summary { cursor:pointer; margin-top:14px; }
 .adminbar { background:var(--side); color:#fff; display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:10px 28px; }
 .adminbar a { color:#fff; text-decoration:none; font-weight:700; }
