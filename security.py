@@ -88,7 +88,7 @@ EVENT_LABELS = {
     "logout": "Déconnexion", "kicked": "Déconnecté par l'administrateur", "sessions_closed": "Autres sessions fermées",
     "account_created": "Compte créé", "password": "Mot de passe modifié", "password_reset": "Mot de passe réinitialisé",
     "reset_requested": "Nouveau mot de passe demandé", "email": "E-mail d'alerte modifié",
-    "iban": "IBAN ou données de paiement modifiés", "personal": "Données personnelles modifiées",
+    "iban": "IBAN, données de paiement ou textes des factures modifiés", "personal": "Données personnelles modifiées",
     "passkey_added": "Passkey ajoutée", "passkey_deleted": "Passkey supprimée",
     "recovery": "Code de secours utilisé", "confirm_failed": "Confirmation refusée",
     "blocked": "Compte bloqué", "unblocked": "Compte débloqué",
@@ -442,7 +442,8 @@ def csrf_token():
 
 def safe_next(url):
     """N'accepte que des chemins relatifs du site (anti open-redirect)."""
-    if url and url.startswith("/") and not url.startswith("//") and "\\" not in url:
+    # isprintable : le navigateur ignore tabulations et retours à la ligne, « /<tab>/site » deviendrait « //site »
+    if url and url.startswith("/") and not url.startswith("//") and "\\" not in url and url.isprintable():
         return url
     return None
 

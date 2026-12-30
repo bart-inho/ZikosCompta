@@ -122,6 +122,34 @@ check(NEW in b.get("/doc/3/print").text, "facture émise après le changement : 
 b.post("/reglages", iban=OLD, confirm_code=code("zoe"))
 check(NEW in b.get("/doc/3/print").text and OLD in b.get("/doc/1/print").text, "deuxième changement : chacune garde le sien")
 
+# --- textes imprimés sur les factures : confirmation et alerte, et une facture émise garde sa formule
+db.execute("UPDATE documents SET payee=json_remove(payee, '$.closing', '$.closing_de') WHERE id=1")  # figée avant cette version
+mails.clear()
+b.post("/reglages", closing="Nouveau compte : CH00")
+check(setting("closing") != "Nouveau compte : CH00" and not mails, "formule de politesse : confirmation d'abord")
+b.post("/reglages", intro_facture="Nouveau compte : CH00")
+check(setting("intro_facture") != "Nouveau compte : CH00", "intro : confirmation d'abord")
+b.post("/reglages", closing="Bien à toi", confirm_code=code("zoe"))
+check(setting("closing") == "Bien à toi" and len(mails) == 1 and "Formule de politesse" in mails[0][2], "formule changée, alerte envoyée")
+for i in (1, 3):
+    page = b.get(f"/doc/{i}/print").text
+    check("Meilleures salutations" in page and "Bien à toi" not in page, f"facture émise {i} : ancienne formule")
+check(NEW in b.get("/doc/3/print").text and OLD in b.get("/doc/1/print").text, "les IBAN figés n'ont pas bougé")
+page = b.get("/reglages").text
+fields = {k: re.search(rf'name="{k}"[^>]*>([^<]*)<', page)[1] for k in ("intro_facture", "intro_devis")}
+check(b.post("/reglages", **{k: v.replace("&#39;", "'") for k, v in fields.items()}).status_code == 302, "textes inchangés : pas de confirmation")
+
+# --- année hors limites : refusée au lieu de bloquer l'app
+db.execute("INSERT INTO expenses (number, exp_date, description, category, amount, asset_class) VALUES ('B-1','2026-01-02','x','investissement',900,'live')")
+check(b.get("/?year=999999999999").status_code == 404 and b.get("/?year=2027").status_code == 200, "année bornée")
+
+# --- redirection après connexion : seulement vers le site
+for bad in ("//evil.example", "/%09/evil.example", "/%0a/evil.example", "/%5cevil.example", "https://evil.example"):
+    x = Browser("192.0.2.77")
+    check(x.post(f"/login?next={bad}", username="max", password=PW, code=code("max")).location == "/", f"next refusé : {bad}")
+x = Browser("192.0.2.77")
+check(x.post("/login?next=/frais%3Fyear=2026", username="max", password=PW, code=code("max")).location == "/frais?year=2026", "next normal gardé")
+
 # --- avec une passkey, le code 2FA ne suffit plus ; un code de secours oui
 con.execute("INSERT INTO passkeys (user_id, cred_id, public_key, name) VALUES (?, x'01', x'01', 'test')", (uid,))
 b.post("/reglages", iban=NEW, confirm_code=code("zoe"))

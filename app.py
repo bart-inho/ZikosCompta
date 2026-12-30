@@ -281,8 +281,9 @@ def settings():
     return {r["key"]: r["value"] for r in db().execute("SELECT * FROM settings")}
 
 
-# Ce qu'une facture émise garde : le compte à créditer, son titulaire et la référence de paiement vont ensemble
-PAYEE_KEYS = ("iban", "name", "street", "house_no", "zip", "city", "qr_message")
+# Ce qu'une facture émise garde : le compte à créditer, son titulaire et la référence de paiement vont ensemble ;
+# la formule de politesse aussi, car on peut y écrire des consignes de paiement
+PAYEE_KEYS = ("iban", "name", "street", "house_no", "zip", "city", "qr_message", *(i18n.text_key("closing", lg) for lg in i18n.LANGS))
 
 
 def freeze_payee(s):
@@ -291,8 +292,11 @@ def freeze_payee(s):
     Coordonnées d'exemple : rien à figer, la facture n'était pas payable."""
     if any(s.get(k) == DEFAULT_SETTINGS[k] for k in ("iban", "name")):
         return
-    db().execute("UPDATE documents SET payee=? WHERE kind='facture' AND status!='brouillon' AND payee IS NULL",
-                 (json.dumps({k: s.get(k, "") for k in PAYEE_KEYS}, ensure_ascii=False),))
+    now = {k: s.get(k, "") for k in PAYEE_KEYS}
+    for d in db().execute("SELECT id, payee FROM documents WHERE kind='facture' AND status!='brouillon'").fetchall():
+        # Déjà figée : ses valeurs l'emportent, seules les clés ajoutées depuis (formule de politesse) sont complétées
+        db().execute("UPDATE documents SET payee=? WHERE id=?",
+                     (json.dumps({**now, **json.loads(d["payee"] or "{}")}, ensure_ascii=False), d["id"]))
 
 
 def doc_settings(d):
@@ -356,7 +360,9 @@ def inject():
 # ---------------------------------------------------------------- Dashboard
 @app.route("/")
 def index():
-    year = int(request.args.get("year", date.today().year))
+    year = request.args.get("year", type=int) or date.today().year
+    if not 2000 <= year <= 2100:  # l'amortissement parcourt chaque année : une année énorme bloquerait l'app
+        abort(404)
     r = report_data(year)
     open_inv = db().execute("""SELECT d.*, c.name cname FROM documents d LEFT JOIN clients c ON c.id=d.client_id
         WHERE kind='facture' AND status='envoyee' ORDER BY due_date""").fetchall()
@@ -1113,7 +1119,11 @@ def settings_errors(f):
 
 # Champs dont le changement demande une confirmation (passkey ou 2FA) et déclenche un e-mail d'alerte
 SENSITIVE = {"iban": "IBAN", "qr_message": "Message au destinataire", "name": "Nom", "street": "Rue", "house_no": "N°",
-             "zip": "NPA", "city": "Localité", "email": "E-mail", "phone": "Téléphone"}
+             "zip": "NPA", "city": "Localité", "email": "E-mail", "phone": "Téléphone",
+             # Textes imprimés sur les factures : on pourrait y écrire un autre compte à créditer
+             **{i18n.text_key(k, lg): f"{label} ({name})" for lg, name in i18n.LANGS.items() for k, label in
+                (("intro_facture", "Intro facture"), ("intro_devis", "Intro devis"), ("closing", "Formule de politesse"))}}
+PAYMENT_KEYS = {"iban", "qr_message", *(k for k in SENSITIVE if k.startswith(("intro_", "closing")))}
 
 
 def mask_iban(v):
@@ -1174,9 +1184,9 @@ def alert_changes(old, new, changed):
         what.append(f"Données modifiées : {', '.join(others)}.")
     if not what:
         return
-    if "iban" in changed or "qr_message" in changed:
+    if PAYMENT_KEYS & set(changed):
         security.event(con, "iban", uid)
-    if set(changed) - {"iban", "qr_message"}:
+    if set(changed) - PAYMENT_KEYS:
         security.event(con, "personal", uid)
     con.commit()
     security.notify(con, uid, "\n".join(what))

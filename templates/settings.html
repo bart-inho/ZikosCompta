@@ -38,7 +38,8 @@
   <select name="doc_lang">{% for k, v in LANGS.items() %}<option value="{{ k }}" {{ 'selected' if s.doc_lang == k }}>{{ v }}</option>{% endfor %}</select>
   <p class="muted">Chaque facture ou devis peut aussi être rédigé dans l'autre langue (choix dans le formulaire).
     Les textes ci-dessous servent pour les nouveaux documents et les brouillons ; une facture déjà émise garde son texte
-    d'introduction (modifiable dans la facture tant qu'elle n'est pas payée).</p>
+    d'introduction (modifiable dans la facture tant qu'elle n'est pas payée) et sa formule de politesse.{% if not local %}
+    Un changement se confirme avec ta passkey ou ton code 2FA.{% endif %}</p>
   <div class="tabs" role="tablist">{% for k, v in LANGS.items() %}
     <button type="button" role="tab" class="light small" data-tab="texts-{{ k }}" aria-selected="{{ 'true' if loop.first else 'false' }}">{{ v }}</button>{% endfor %}
   </div>

@@ -86,6 +86,7 @@ Déploiement en ligne :
   - I5 Un code TOTP ou de secours ne sert qu'une fois, même avec deux requêtes simultanées.
     Enforced: `security.py` `check_second_factor`.
   - I6 Les échecs sont limités par adresse et par compte, sans bloquer tout le site. Enforced: `security.py` `throttled`.
+  - I39 La redirection après connexion reste sur le site. Enforced: `security.py` `safe_next`.
 - sinks: ouverture de session, redirection après connexion, écriture du journal
 
 ### S2 Invitations et liens de réinitialisation
@@ -122,11 +123,12 @@ Déploiement en ligne :
 - invariants:
   - I17 La base ouverte dépend seulement de l'identifiant de la session, jamais d'une valeur de la requête.
     Enforced: `app.py` `db`, `user_dir`.
-  - I18 Une facture émise garde l'IBAN, le titulaire et la référence de son émission. Enforced: `app.py` `freeze_payee`, `doc_settings`.
+  - I18 Une facture émise garde l'IBAN, le titulaire, la référence et la formule de politesse de son émission. Enforced: `app.py` `freeze_payee`, `doc_settings`.
   - I19 Les valeurs passent en paramètres SQL. Seuls des noms fixés dans le code entrent dans le texte des requêtes.
     Enforced: `app.py` (toutes les requêtes `execute`).
   - I20 Les gabarits échappent les saisies ; `Markup` ne sert qu'aux QR codes générés. Enforced: `app.py` `qr_svg`, `invite`.
   - I21 La CSP interdit les scripts en ligne et externes. Enforced: `security.py` `headers`.
+  - I38 Les pages qui calculent un exercice refusent une année hors de 2000 à 2100. Enforced: `app.py` `index`, `report`, `report_pdf`, `export_year`.
 - sinks: SQL, HTML, PDF, QR-facture, archive ZIP
 
 ### S5 Fichiers envoyés
@@ -171,6 +173,8 @@ Déploiement en ligne :
   - I32 Le service tourne sans privilège et n'écrit que dans son dossier de données. Enforced: `deploy/setup.sh` `zikos.service`.
   - I33 SSH refuse les mots de passe et root. Enforced: `deploy/setup.sh` `99-hardening.conf`.
   - I34 La sauvegarde est chiffrée avec une clé publique ; la clé privée n'est pas sur le serveur. Enforced: `deploy/zikos-backup` `age`.
+  - I37 Les anciennes sauvegardes ne sont effacées qu'après une sauvegarde du jour réussie, et tout échec est signalé.
+    Enforced: `deploy/zikos-backup` `set -euo pipefail`, `finish`.
   - I35 Le SMTP est toujours chiffré avec un certificat vérifié. Enforced: `mailer.py` `send`.
 - sinks: commandes root, kDrive, réseau
 

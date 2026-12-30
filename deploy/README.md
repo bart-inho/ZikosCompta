@@ -35,10 +35,12 @@ Il te faut : un Raspberry Pi (ou tout Debian), un nom de domaine géré chez Clo
    ZIKOS_SMTP_PORT=465
    ZIKOS_SMTP_USER=noreply@ton-domaine.ch
    ZIKOS_SMTP_PASSWORD=...
+   ZIKOS_ALERT_EMAIL=toi@exemple.ch
    ```
 
    Test : `sudo bash -c 'set -a; . /etc/zikos.env; set +a; cd /opt/zikos && ZIKOS_HOME=/var/lib/zikos setpriv --reuid=zikosapp --regid=zikosapp --clear-groups venv/bin/python manage.py test-mail toi@exemple.ch'`,
    puis `sudo systemctl restart zikos`. Sans ce fichier, l'app marche mais n'envoie aucune alerte.
+   `ZIKOS_ALERT_EMAIL` reçoit un message quand la sauvegarde échoue (sans cette ligne : l'adresse `ZIKOS_SMTP_USER`).
 9. **Sauvegarde** : sur ton ordinateur, `age-keygen -pq=false -o ~/zikos.age.key` (la clé privée reste hors du Pi),
    puis copie la ligne `public key` dans `/etc/zikos-backup.pub` sur le Pi. Test : `sudo /etc/cron.daily/zikos-backup`.
    Copie hors du Pi (facultatif) : un remote rclone nommé `kdrive` (`sudo rclone config`, WebDAV ou autre). kDrive garde alors 30 jours de sauvegardes, le Pi seulement 3 (30 sans kDrive).
