@@ -38,10 +38,10 @@ def check(cond, what):
 
 
 today = time.strftime("%Y-%m-%d") + ".tar.age"
-check(run() == (0, [today], ["copy", "delete"]), "sauvegarde réussie : copiée, puis anciennes effacées, pas d'alerte")
+check(run() == (0, [today], ["copyto", "copy", "delete"]), "sauvegarde réussie : copiée, puis anciennes effacées, pas d'alerte")
 for tool in ("age", "sqlite3", "key"):
     code, files, calls = run(**{tool: True})
     check(code != 0 and files == ["old.tar.age"] and calls == ["mail"], f"panne ({tool}) : alerte, ancienne sauvegarde gardée")
-code, files, calls = run(rclone="copy")
-check(code != 0 and files == [today, "old.tar.age"] and calls == ["copy", "mail"], "copie kDrive en panne : alerte, rien d'effacé")
+code, files, calls = run(rclone="copyto")
+check(code != 0 and files == [today, "old.tar.age"] and calls == ["copyto", "mail"], "copie kDrive en panne : alerte, rien d'effacé")
 print("OK : sauvegarde")

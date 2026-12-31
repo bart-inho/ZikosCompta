@@ -39,6 +39,8 @@ mv "$OUT.tmp" "$OUT"
 # Copie hors du Pi (remote rclone « kdrive », facultatif) : kDrive garde 30 jours, le Pi seulement 3 une fois copié
 KEEP=30
 if command -v rclone >/dev/null && rclone listremotes 2>/dev/null | grep -x 'kdrive:' >/dev/null; then
+  # Sauvegarde relancée le même jour : même nom et souvent même taille, rclone la croirait déjà copiée
+  rclone copyto --ignore-times "$OUT" "kdrive:Backups/ZikosCompta/${OUT##*/}"
   rclone copy /var/backups/zikos kdrive:Backups/ZikosCompta
   KEEP=3
   rclone delete --min-age 30d kdrive:Backups/ZikosCompta || echo "zikos-backup: nettoyage kDrive échoué" >&2
