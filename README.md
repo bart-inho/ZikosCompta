@@ -81,6 +81,7 @@ Comptes en ligne de commande : `python manage.py` (ajout, invitation, réinitial
 | Accès | profils sans mot de passe | mot de passe + 2FA, passkeys en option |
 | Comptes | créés dans l'app | sur invitation, gérés dans `/admin` ou avec `manage.py` |
 | Changement d'IBAN, de coordonnées, de mot de passe | libre | confirmé par passkey (sinon code 2FA), alerte par e-mail |
+| Maintenance (site fermé aux utilisateurs) | non | bouton dans `/admin` ou `manage.py maintenance on` |
 | Déconnexion auto | non | après 30 min d'inactivité |
 
 Le mode local est activé par `ZIKOS_LOCAL=1` (fait par `zikos.py`). Toutes les autres fonctionnalités sont communes.

@@ -67,6 +67,14 @@ def init_app(app, get_db, user_dir):
                                sizes={u["id"]: dir_size(user_dir(u["id"])) for u in users},
                                link=session.pop("admin_link", None), mail=mailer.configured())
 
+    @app.route("/admin/maintenance", methods=["POST"])
+    def admin_maintenance():
+        on = request.form["on"] == "1"
+        security.set_maintenance(get_db(), on)
+        if not on:  # activée : le bandeau de /admin le dit déjà
+            flash("Maintenance terminée : le site est de nouveau ouvert.")
+        return redirect(url_for("admin_home"))
+
     def events(con, uid=None):
         return con.execute("""SELECT e.*, u.username, u.role FROM events e LEFT JOIN users u ON u.id=e.user_id
                               WHERE ? IS NULL OR e.user_id=? ORDER BY e.id DESC LIMIT 200""", (uid, uid)).fetchall()

@@ -9,6 +9,7 @@ Chaque compte a sa propre base et ses propres justificatifs (data/users/<id>/).
   python manage.py invite [heures] lien d'invitation à usage unique (48 h par défaut, 168 max)
   python manage.py invites         liste les invitations
   python manage.py revoke-invites  annule toutes les invitations non utilisées
+  python manage.py maintenance on|off  ferme le site aux utilisateurs (page de maintenance) ou le rouvre ; /admin reste ouvert
 L'adresse du site vient de ZIKOS_URL (défaut https://zikos-compta.ch).
 Si le site est derrière Cloudflare Access, l'invité doit aussi y être autorisé (son e-mail dans la politique).
 """
@@ -196,6 +197,9 @@ def main(argv):
         n = con.execute("UPDATE invites SET expires=0 WHERE used_at IS NULL AND expires>?", (int(time.time()),)).rowcount
         con.commit()
         print(f"{n} invitation(s) annulée(s).")
+    elif cmd == "maintenance" and argv[2:] in (["on"], ["off"]):
+        S.set_maintenance(con, argv[2] == "on")
+        print("Site en maintenance." if S.maintenance() else "Site ouvert.")
     elif cmd == "list" and len(argv) == 2:
         for u in con.execute("SELECT id, username, role, disabled FROM users ORDER BY id"):
             print(f"{u['id']:>4}  {u['username']}{'  (admin)' if u['role'] == 'admin' else ''}{'  (bloqué)' if u['disabled'] else ''}")

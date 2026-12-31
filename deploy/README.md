@@ -46,6 +46,16 @@ Il te faut : un Raspberry Pi ou un VPS sous Debian, un nom de domaine (géré ch
 
    Il liste les comptes, les sessions et les connexions (90 jours), invite, déconnecte, bloque et demande un nouveau
    mot de passe. Il ne montre aucune donnée comptable.
+   **Maintenance** : le bouton « Mettre en maintenance » de `/admin` ferme le site aux utilisateurs, qui voient une page dédiée
+   (code 503). Leurs données ne sont plus ni lues ni modifiées, `/admin` reste ouvert, et l'état survit à un redémarrage. Même chose en SSH
+   (`off` pour rouvrir) :
+
+   ```bash
+   cd /opt/zikos && sudo -u zikosapp env ZIKOS_HOME=/var/lib/zikos venv/bin/python manage.py maintenance on
+   ```
+
+   Si l'app est arrêtée, nginx (étape 5 bis) affiche la même page. Avec Cloudflare Tunnel, c'est une erreur Cloudflare qui
+   s'affiche : garde donc l'app démarrée, en maintenance.
 8. **E-mails** (alertes de sécurité, invitations) : crée `/etc/zikos.env`, puis `sudo chmod 600 /etc/zikos.env`.
 
    ```
@@ -67,15 +77,16 @@ Il te faut : un Raspberry Pi ou un VPS sous Debian, un nom de domaine (géré ch
 doivent jamais écrire en même temps, ni envoyer leurs sauvegardes dans le même dossier kDrive (même nom de fichier, la
 dernière écrase l'autre).
 
-1. Sur l'ancien : une dernière sauvegarde (`sudo /etc/cron.daily/zikos-backup`), puis
-   `sudo systemctl disable --now zikos && sudo mv /etc/cron.daily/zikos-backup /root/`.
+1. Sur l'ancien : mode maintenance (étape 7), une dernière sauvegarde (`sudo /etc/cron.daily/zikos-backup`), puis
+   `sudo systemctl stop zikos && sudo mv /etc/cron.daily/zikos-backup /root/`.
 2. Copie `/var/lib/zikos` en entier. Une sauvegarde ne suffit pas, elle ne contient pas `secret.key`. Copie aussi
    `/etc/zikos.env` et `/etc/zikos-backup.pub`, et refais le remote rclone `kdrive`. Le dossier de données doit appartenir à
-   `zikosapp`, et `/etc/zikos.env` à root en mode 600.
-3. Démarre `zikos` sur le nouveau, vérifie-le, puis fais pointer la route du tunnel (ou le DNS, étape 5 bis) vers lui. Garde le même domaine, les
+   `zikosapp`, et `/etc/zikos.env` à root en mode 600. Ensuite, relance l'ancien (`sudo systemctl start zikos`) : il ne montre
+   plus que la page de maintenance. Ne le rouvre pas.
+3. Démarre `zikos` sur le nouveau. La copie est elle aussi en maintenance : `manage.py maintenance off` l'ouvre. Vérifie-le par un tunnel SSH, puis fais pointer la route du tunnel (ou le DNS, étape 5 bis) vers lui. Garde le même domaine, les
    passkeys y sont liées.
 
-Retour en arrière : même chose dans l'autre sens. Dès qu'une saisie est faite sur le nouveau, il faut aussi recopier les données.
+Retour en arrière : même chose dans l'autre sens, en rouvrant l'ancien. Dès qu'une saisie est faite sur le nouveau, il faut aussi recopier les données.
 
 **Mise à jour** :
 
