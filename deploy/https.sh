@@ -20,7 +20,6 @@ SITE=/etc/nginx/conf.d/zikos.conf
 CERT=/etc/letsencrypt/live/$DOMAIN
 http() { cat <<N
 # Écrit par deploy/https.sh
-server_tokens off;
 # Pas de journal d'accès : les liens d'invitation contiennent leur jeton. Les connexions sont journalisées par l'app.
 access_log off;
 limit_req_zone \$binary_remote_addr zone=zikos_req:10m rate=10r/s;
@@ -29,6 +28,7 @@ limit_conn_zone \$binary_remote_addr zone=zikos_conn:10m;
 # IPv4 seulement : en IPv6, un attaquant change d'adresse à volonté et échappe aux limites par adresse
 server {
   listen 80 default_server;
+  server_tokens off;  # ici et pas plus haut : déjà dans le nginx.conf de Debian 13, un doublon serait refusé
   server_name _;
   location /.well-known/acme-challenge/ { root /var/www/acme; }
   location / { return 301 https://$DOMAIN\$request_uri; }
@@ -47,6 +47,7 @@ server {
 server {
   listen 443 ssl;
   server_name $DOMAIN;
+  server_tokens off;
   ssl_certificate $CERT/fullchain.pem;
   ssl_certificate_key $CERT/privkey.pem;
   ssl_protocols TLSv1.2 TLSv1.3;
@@ -91,7 +92,9 @@ N
 
 if [[ ! -s $CERT/fullchain.pem ]]; then
   http > $SITE
-  nginx -t && systemctl enable nginx && systemctl restart nginx
+  nginx -t  # seul sur sa ligne : dans « a && b », un échec n'arrêterait pas le script
+  systemctl enable nginx
+  systemctl restart nginx
 fi
 ufw allow 80,443/tcp
 [[ -s $CERT/fullchain.pem ]] || certbot certonly --non-interactive --agree-tos --register-unsafely-without-email \
@@ -102,5 +105,6 @@ printf '#!/bin/sh\nsystemctl reload nginx\n' > /etc/letsencrypt/renewal-hooks/de
 chmod 755 /etc/letsencrypt/renewal-hooks/deploy/nginx
 { http; https; } > $SITE
 nginx -t
-systemctl enable nginx && systemctl reload-or-restart nginx
+systemctl enable nginx
+systemctl reload-or-restart nginx
 echo "Fait : https://$DOMAIN. Vérifie le renouvellement avec : sudo certbot renew --dry-run"
