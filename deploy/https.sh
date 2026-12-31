@@ -69,6 +69,14 @@ server {
   # Espace administrateur : seulement par un tunnel SSH vers le port 8000 (deploy/README.md, étape 7)
   location ^~ /admin { return 404; }
 
+  # App arrêtée : même page que le mode maintenance
+  error_page 502 =503 /maintenance.html;
+  location = /maintenance.html {
+    internal;
+    root /opt/zikos/static;
+    add_header Cache-Control no-store always;
+  }
+
   location / {
     proxy_pass http://127.0.0.1:8000;
     # Remplacés, jamais complétés : le visiteur ne peut pas les falsifier

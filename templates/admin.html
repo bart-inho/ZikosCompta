@@ -42,6 +42,17 @@
   {% endif %}
 </div>
 
+<div class="card">
+  <h3>Maintenance</h3>
+  <p class="muted">Les utilisateurs voient une page de maintenance et ne peuvent plus rien consulter ni enregistrer. Leurs données
+    ne changent pas. Cet espace reste accessible.</p>
+  <form method="post" action="{{ url_for('admin_maintenance') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if maintenance() %}<button name="on" value="0">Rouvrir le site</button>
+    {% else %}<button name="on" value="1" data-confirm="Mettre le site en maintenance ? Les utilisateurs n'y auront plus accès.">Mettre en maintenance</button>{% endif %}
+  </form>
+</div>
+
 <h2>Journal (200 derniers événements, gardés 90 jours)</h2>
 {{ events_table(events) }}
 {% endblock %}

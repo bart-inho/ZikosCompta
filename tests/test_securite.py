@@ -340,6 +340,21 @@ check(not b.inside() and b.login("zoe", NEW_PW).status_code == 200, "compte bloq
 act("unblock")
 con.execute("DELETE FROM login_attempts")
 
+# --- maintenance : page 503 pour tous sauf /admin, sessions gardées, rien d'enregistré
+b.login("zoe", NEW_PW)
+check(b.post("/admin/maintenance", on="1").status_code == 302 and b.inside(), "maintenance refusée à un compte normal")
+before = setting("payment_days")
+adm.post("/admin/maintenance", on="1")
+for r in (b.get("/reglages"), b.post("/reglages", payment_days="77"), b.get("/login"), b.get("/inconnu"),
+          b.post("/login/passkey/options"), Browser().get("/invite/x")):
+    check(r.status_code == 503 and "Site en maintenance" in r.text and r.headers["Cache-Control"] == "no-store", "page de maintenance")
+check(setting("payment_days") == before, "maintenance : rien d'enregistré")
+check(adm.inside("/admin") and Browser().inside("/admin/login") and Browser().inside("/static/style.css"), "/admin reste ouvert")
+adm.post("/admin/maintenance", on="1")
+check(one("SELECT COUNT(*) FROM events WHERE kind='maintenance_on'") == 1, "déjà en maintenance : rien à faire")
+adm.post("/admin/maintenance", on="0")
+check(b.inside(), "site rouvert, session toujours valable")
+
 # --- demande de nouveau mot de passe
 b.login("zoe", NEW_PW)
 mails.clear()

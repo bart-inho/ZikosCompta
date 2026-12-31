@@ -176,6 +176,8 @@ Déploiement en ligne :
   - I26 Un compte administrateur ne se crée et ne se modifie qu'en ligne de commande. Enforced: `manage.py` `add_admin`, `admin.py` `get_user`.
   - I27 Bloquer un compte ferme ses sessions et refuse toute nouvelle connexion, passkey comprise.
     Enforced: `admin.py` `admin_user_action`, `security.py` `password_login`, `passkeys.py` `passkey_login_verify`.
+  - I54 En maintenance, seuls `/admin` et les fichiers statiques répondent ; seul un administrateur ou l'exploitant change cet état.
+    Enforced: `security.py` `guard`, `set_maintenance`, `admin.py` `admin_maintenance`.
   - I28 `/admin` n'affiche ni facture, ni client, ni IBAN. Enforced: `admin.py` `admin_home`, `admin_user`.
 - sinks: sessions, droits d'accès, envoi d'e-mail
 

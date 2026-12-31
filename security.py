@@ -28,7 +28,7 @@ from logging.handlers import RotatingFileHandler
 
 import pyotp
 from flask import (abort, flash, g, has_request_context, redirect, render_template, request,
-                   session, url_for)
+                   send_from_directory, session, url_for)
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -100,6 +100,7 @@ EVENT_LABELS = {
     "blocked": "Compte bloqué", "unblocked": "Compte débloqué",
     "invited": "Invitation créée", "invite_revoked": "Invitation annulée",
     "mail_failed": "E-mail non envoyé",
+    "maintenance_on": "Maintenance activée", "maintenance_off": "Maintenance terminée",
 }
 
 log = logging.getLogger("zikos.security")
@@ -133,6 +134,26 @@ def load_secret_key(data_dir):
         return f.read()
 
 
+def maintenance_path():
+    """Ce fichier existe = site en maintenance. Un fichier : l'état survit au redémarrage et suit une copie des données."""
+    return os.path.join(os.path.dirname(auth_path), "maintenance")
+
+
+def maintenance():
+    return not LOCAL and os.path.exists(maintenance_path())
+
+
+def set_maintenance(con, on):
+    if on == maintenance():
+        return
+    if on:
+        open(maintenance_path(), "w").close()
+    else:
+        os.remove(maintenance_path())
+    event(con, "maintenance_on" if on else "maintenance_off")
+    con.commit()
+
+
 def init_app(app, data_dir, get_db):
     """Branche toute la sécurité sur l'app Flask. get_db() renvoie la base des comptes (auth.db)."""
     global auth_path
@@ -162,6 +183,7 @@ def init_app(app, data_dir, get_db):
 
     app.jinja_env.globals["csrf_token"] = csrf_token
     app.jinja_env.globals["local"] = LOCAL
+    app.jinja_env.globals["maintenance"] = maintenance
     app.jinja_env.globals["EVENT_LABELS"] = EVENT_LABELS
     app.jinja_env.filters["device"] = lambda ua: device(ua)[0]
     app.jinja_env.filters["device_type"] = lambda ua: device(ua)[1]
@@ -181,6 +203,12 @@ def init_app(app, data_dir, get_db):
         q.append(now)
         if len(q) > GLOBAL_RATE[0]:
             abort(429)
+        # Maintenance : seuls /admin et les fichiers statiques répondent, aucune donnée de compte n'est lue ni écrite
+        ep = request.endpoint or ""
+        admin = ep.startswith("admin")
+        if ep != "static" and not admin and maintenance():
+            # conditional=False : jamais de 304, le corps part toujours avec le code 503
+            return send_from_directory(app.static_folder, "maintenance.html", conditional=False), 503
         # 2. CSRF sur toute requête qui modifie (login compris)
         if request.method in ("POST", "PUT", "PATCH", "DELETE"):
             sent = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token") or ""
@@ -189,8 +217,6 @@ def init_app(app, data_dir, get_db):
                 log.warning("CSRF refusé ip=%s path=%.200r", ip, request.path)
                 abort(400, description="csrf")
         # 3. authentification
-        ep = request.endpoint or ""
-        admin = ep.startswith("admin")
         if LOCAL and (admin or ep in ONLINE_ONLY or ep.startswith("passkey")):
             abort(404)  # en local : ni invitations, ni passkeys, ni espace admin
         if LOCAL and ep == "profile_new":
