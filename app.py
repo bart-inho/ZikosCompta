@@ -169,18 +169,20 @@ USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{3,40}$")
 PROFILE_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,40}$")
 
 
-def create_account(con, name, pw_hash, totp_secret, recovery_hashed, invite_hash=None, used_step=0, email=None):
+def create_account(con, name, pw_hash, totp_secret, recovery_hashed, invite_hash=None, used_step=0, email=None, terms=0):
     """Crée un compte et son dossier de données, en une transaction. Renvoie l'id.
     Avec invite_hash, l'invitation est consommée dans la même transaction (une seule fois).
     used_step : pas TOTP déjà utilisé (le code saisi à l'invitation ne resservira pas à la connexion).
+    terms : version des conditions acceptées à l'inscription (0 : demandées à la première connexion).
     Lève ValueError (message affichable) si c'est impossible."""
     if not (PROFILE_RE if security.LOCAL else USERNAME_RE).match(name or ""):
         raise ValueError("Nom du profil : 1 à 40 caractères." if security.LOCAL else
                          "Nom d'utilisateur : 3 à 40 caractères (lettres, chiffres, . _ -).")
     try:
-        cur = con.execute("""INSERT INTO users (username,pw_hash,totp_secret,last_totp_step,recovery,email,created)
-                             VALUES (?,?,?,?,?,?,?)""",
-                          (name, pw_hash, totp_secret, used_step, recovery_hashed, email, int(time.time())))
+        cur = con.execute("""INSERT INTO users (username,pw_hash,totp_secret,last_totp_step,recovery,email,created,terms,terms_at)
+                             VALUES (?,?,?,?,?,?,?,?,?)""",
+                          (name, pw_hash, totp_secret, used_step, recovery_hashed, email, int(time.time()), terms,
+                           int(time.time()) if terms else None))
     except sqlite3.IntegrityError:
         con.rollback()
         raise ValueError("Ce nom est déjà pris.")
@@ -189,7 +191,7 @@ def create_account(con, name, pw_hash, totp_secret, recovery_hashed, invite_hash
     for t in ("passkeys", "sessions", "resets", "events"):
         con.execute(f"DELETE FROM {t} WHERE user_id=?", (uid,))
     if invite_hash:
-        used = con.execute("UPDATE invites SET used_at=?, used_by=? WHERE token_hash=? AND used_at IS NULL AND expires>?",
+        used = con.execute("UPDATE invites SET used_at=?, used_by=?, p_pw_hash=NULL, p_secret=NULL, enrol=NULL WHERE token_hash=? AND used_at IS NULL AND expires>?",
                            (int(time.time()), uid, invite_hash, int(time.time()))).rowcount
         if not used:
             con.rollback()
@@ -203,6 +205,27 @@ def create_account(con, name, pw_hash, totp_secret, recovery_hashed, invite_hash
     security.event(con, "account_created", uid)
     con.commit()
     return uid
+
+
+def delete_account(con, user):
+    """Supprime un compte et tout ce qui le concerne dans auth.db. Ses données sont mises de côté dans data/deleted/,
+    hors des sauvegardes, puis effacées par security.purge (mode en ligne). Renvoie ce dossier (None : pas de données)."""
+    uid, name, dest = user["id"], user["username"], None
+    con.execute("DELETE FROM users WHERE id=?", (uid,))
+    for t in ("passkeys", "sessions", "events", "resets"):
+        con.execute(f"DELETE FROM {t} WHERE user_id=?", (uid,))
+    con.execute("DELETE FROM login_attempts WHERE username=?", (name,))
+    con.execute("DELETE FROM invites WHERE used_by=?", (uid,))
+    con.execute("DELETE FROM events WHERE kind='invited' AND detail=?", (user["email"],))
+    if os.path.exists(user_dir(uid)):
+        root = os.path.join(DATA_DIR, "deleted")
+        os.makedirs(root, exist_ok=True)
+        _private(root)
+        dest = os.path.join(root, f"{uid}-{name}-{time.strftime('%Y%m%d-%H%M%S')}")
+        os.replace(user_dir(uid), dest)
+    con.commit()
+    _ready.discard(uid)
+    return dest
 
 
 _ready = set()
@@ -252,6 +275,17 @@ def one_at_a_time(view):
 
 def receipts_dir():
     return user_receipts(session["uid"])
+
+
+def drop_receipt(rel):
+    """Efface un justificatif retiré de la compta (après le commit). En local il reste dans le dossier de la personne ;
+    en ligne, elle ne pourrait plus ni le voir ni l'effacer."""
+    if security.LOCAL or not rel:
+        return
+    root = os.path.realpath(receipts_dir())
+    p = os.path.realpath(os.path.join(root, rel))
+    if p.startswith(root + os.sep) and os.path.isfile(p):
+        os.remove(p)
 
 
 @app.teardown_appcontext
@@ -861,7 +895,8 @@ def expense_edit(eid=None):
         if f.get("delete") and e:
             db().execute("DELETE FROM expenses WHERE id=?", (eid,))
             db().commit()
-            flash("Frais supprimé (le justificatif reste dans le dossier).")
+            drop_receipt(e["receipt"])
+            flash("Frais supprimé" + (" (le justificatif reste dans le dossier)." if security.LOCAL else ", avec son justificatif."))
             return redirect(url_for("expenses"))
         if f["category"] not in EXPENSE_CATS or (f.get("asset_class") or None) not in (None, *ASSET_RATES):
             raise ValueError("catégorie")
@@ -891,6 +926,8 @@ def expense_edit(eid=None):
             db().execute("""INSERT INTO expenses (number,exp_date,description,category,amount,receipt,supplier,asset_class)
                             VALUES (?,?,?,?,?,?,?,?)""", vals)
         db().commit()
+        if e and e["receipt"] != receipt:
+            drop_receipt(e["receipt"])
         flash(f"Frais {number} enregistré" + (" comme matériel durable (amorti)." if category != f["category"] else "."))
         return redirect(url_for("expense_edit") if f.get("again") else url_for("expenses"))
     asset = book = None
@@ -1026,7 +1063,8 @@ def income_edit(iid=None):
         if f.get("delete") and e:
             db().execute("DELETE FROM incomes WHERE id=?", (iid,))
             db().commit()
-            flash("Recette supprimée (le justificatif reste dans le dossier).")
+            drop_receipt(e["receipt"])
+            flash("Recette supprimée" + (" (le justificatif reste dans le dossier)." if security.LOCAL else ", avec son justificatif."))
             return redirect(url_for("incomes"))
         if f["category"] not in LINE_CATS:
             raise ValueError("catégorie")
@@ -1056,6 +1094,8 @@ def income_edit(iid=None):
             db().execute("INSERT INTO incomes (number,inc_date,payer,description,category,gross,fee,receipt) VALUES (?,?,?,?,?,?,?,?)",
                          vals)
         db().commit()
+        if e and e["receipt"] != receipt:
+            drop_receipt(e["receipt"])
         flash(f"Recette {number} enregistrée.")
         return redirect(url_for("income_edit") if f.get("again") else url_for("incomes"))
     return render_template("income_form.html", e=e, payers=payers, closed=closed)
@@ -1266,6 +1306,62 @@ def export_year():
             z.writestr(report_pdf_name(kind, year, lg), report_pdf_bytes(kind, year, lg))
     buf.seek(0)
     return send_file(buf, mimetype="application/zip", as_attachment=True, download_name=f"ZikosCompta-{year}.zip")
+
+
+# Colonnes d'auth.db remises à la personne : ni hachages, ni clé 2FA, ni codes de secours, ni jetons
+ACCOUNT_EXPORT = {
+    "compte": "SELECT username, email, created, terms, terms_at FROM users WHERE id=?",
+    "sessions": "SELECT created, last, ip, ua, method FROM sessions WHERE user_id=?",
+    "journal": "SELECT ts, kind, ip, ua, detail FROM events WHERE user_id=? ORDER BY ts",
+    "passkeys": "SELECT name, created, last_used FROM passkeys WHERE user_id=?"}
+
+
+@app.route("/export/tout")
+@one_at_a_time
+def export_all():
+    """Toutes les données du compte dans un format réutilisable (droit d'accès et remise des données) :
+    chaque table en JSON, et tous les justificatifs."""
+    con, uid, root = auth_db(), session["uid"], os.path.realpath(receipts_dir())
+    rows = lambda c, sql, *a: [dict(r) for r in c.execute(sql, a)]  # noqa: E731
+    buf = tempfile.SpooledTemporaryFile(max_size=50 * 1024 * 1024)
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        put = lambda name, data: z.writestr(name, json.dumps(data, ensure_ascii=False, indent=1))  # noqa: E731
+        put("compte.json", {k: rows(con, sql, uid) for k, sql in ACCOUNT_EXPORT.items()})
+        put("comptabilite.json", {t: rows(db(), f"SELECT * FROM {t}") for t in
+                                  ("settings", "clients", "documents", "lines", "incomes", "expenses", "years")})
+        for d, _, files in os.walk(root):
+            for f in files:
+                p = os.path.join(d, f)
+                z.write(p, "justificatifs/" + os.path.relpath(p, root).replace(os.sep, "/"))
+    security.event(con, "export", uid)
+    con.commit()
+    buf.seek(0)
+    return send_file(buf, mimetype="application/zip", as_attachment=True, download_name="ZikosCompta-mes-donnees.zip")
+
+
+@app.route("/compte/supprimer", methods=["GET", "POST"])
+def account_delete():
+    """Suppression par la personne elle-même, avec confirmation (passkey ou code). GET : la page de confirmation."""
+    con, uid = auth_db(), session["uid"]
+    user = con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+    days = security.DELETED_KEEP // 86400
+    changes = [("Compte", user["username"], "supprimé"),
+               ("Factures, devis, clients, frais et justificatifs", "sur le site", f"effacés (définitivement après {days} jours)")]
+    problem = passkeys.confirm(con, request.form, changes) if request.method == "POST" else ""
+    if problem is not None:
+        return passkeys.confirm_page(url_for("account_delete"), changes, problem)
+    delete_account(con, user)
+    security.event(con, "account_deleted")
+    con.commit()
+    security.log.info("Compte supprimé par son titulaire uid=%s", uid)
+    if user["email"]:
+        who = os.environ.get("ZIKOS_CONTACT") or "l'administrateur du site"
+        security.send_mail(None, user["email"], "ZikosCompta : ton compte est supprimé",
+                           f"Bonjour {user['username']},\n\nTon compte et ses données ont été retirés du site. Ils seront effacés "
+                           f"définitivement dans {days} jours.\n\nSi ce n'est pas toi, ou si c'est une erreur, écris avant ce délai à {who}.\n")
+    session.clear()
+    flash("Ton compte est supprimé.")
+    return redirect(url_for("login"))
 
 
 def render_report(year, lang):
@@ -1635,6 +1731,8 @@ def invite(token):
         error = None
         if not mailer.EMAIL_RE.match(email):
             error = "Adresse e-mail invalide."
+        elif f.get("terms") != "1":
+            error = "Il faut accepter les conditions de traitement des données pour créer un compte."
         elif not USERNAME_RE.match(name):
             error = "Nom d'utilisateur : 3 à 40 caractères (lettres, chiffres, . _ -)."
         elif con.execute("SELECT 1 FROM users WHERE username=?", (name,)).fetchone():
@@ -1670,10 +1768,10 @@ def invite(token):
             _, plain, hashed = security.new_user_secrets()
             try:
                 create_account(con, inv["p_username"], inv["p_pw_hash"], inv["p_secret"], hashed, inv["token_hash"],
-                               used_step=step_ok, email=inv["p_email"])
+                               used_step=step_ok, email=inv["p_email"], terms=security.TERMS)
             except ValueError as e:
                 return render_template("invite.html", step="account", error=str(e), email=inv["p_email"]), 400
-            security.log.info("Compte créé par invitation ip=%s user=%r", ip, inv["p_username"])
+            security.log.info("Compte créé par invitation ip=%s", ip)
             return render_template("invite.html", step="done", username=inv["p_username"], codes=plain)
     else:
         error = None

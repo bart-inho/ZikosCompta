@@ -34,6 +34,9 @@
     <input name="password2" type="password" autocomplete="new-password" required minlength="12" maxlength="200">
     <p class="muted">Pour la sécurité, tes connexions (date, adresse IP, appareil) sont gardées 90 jours et visibles par
       l'administrateur du site.</p>
+    <label class="check"><input type="checkbox" name="terms" value="1" required> <span>J'ai lu la
+      <a href="{{ url_for('privacy') }}" target="_blank">page sur mes données</a> et j'accepte ses conditions pour les données
+      de mes clients.</span></label>
     <p><button>Continuer</button></p>
   </form>
 

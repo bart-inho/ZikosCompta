@@ -43,7 +43,7 @@ def account(name, role="user"):
     SECRET[name], plain, hashed = S.new_user_secrets()
     if role == "user":
         with A.app.test_request_context():
-            uid = A.create_account(A.auth_db(), name, generate_password_hash(PW), SECRET[name], hashed, email=f"{name}@exemple.ch")
+            uid = A.create_account(A.auth_db(), name, generate_password_hash(PW), SECRET[name], hashed, email=f"{name}@exemple.ch", terms=S.TERMS)
     else:
         uid = con.execute("INSERT INTO users (username, pw_hash, totp_secret, recovery, role) VALUES (?,?,?,?,?)",
                           (name, generate_password_hash(PW), SECRET[name], hashed, role)).lastrowid
@@ -386,14 +386,14 @@ adm.post("/admin/invitations", email="lea@exemple.ch", hours="24")
 link = re.search(r"/invite/[\w-]+", adm.get("/admin").text)[0]
 v = Browser("192.0.2.10")
 check("lea@exemple.ch" in v.get(link).text, "e-mail prérempli")
-r = v.post(link, step="account", username="lea", email="lea@exemple.ch", password=PW, password2=PW)
+r = v.post(link, step="account", username="lea", email="lea@exemple.ch", password=PW, password2=PW, terms="1")
 secret = re.search(r"<code>(\w+)</code>", r.text)[1]
 spy = Browser("192.0.2.11")
 for step in ("2fa", "show2fa"):
     check(secret not in spy.post(link, step=step, code="1").text, "la clé 2FA ne s'affiche que dans le navigateur de l'inscription")
-r = spy.post(link, step="account", username="espion", email="e@exemple.ch", password=PW, password2=PW)
+r = spy.post(link, step="account", username="espion", email="e@exemple.ch", password=PW, password2=PW, terms="1")
 check("recommencée ailleurs" in v.post(link, step="2fa", code=pyotp.TOTP(secret).now()).text, "reprise ailleurs : l'inscription d'ici s'arrête")
-r = v.post(link, step="account", username="lea", email="lea@exemple.ch", password=PW, password2=PW)
+r = v.post(link, step="account", username="lea", email="lea@exemple.ch", password=PW, password2=PW, terms="1")
 secret = re.search(r"<code>(\w+)</code>", r.text)[1]
 check("Codes de secours" in v.post(link, step="2fa", code=pyotp.TOTP(secret).now()).text, "compte créé")
 check(one("SELECT email FROM users WHERE username='lea'") == "lea@exemple.ch" and v.get(link).status_code == 404, "e-mail gardé, lien consommé")
@@ -434,4 +434,75 @@ check(not b.inside(), "session inactive expirée")
 con.execute("INSERT INTO events (ts, kind) VALUES (?, 'login')", (int(time.time()) - S.EVENTS_KEEP - 1,))
 b.login("zoe")
 check(one("SELECT MIN(ts) FROM events") > time.time() - S.EVENTS_KEEP, "journal purgé après 90 jours")
+
+# --- données personnelles : conditions, remise, suppression, durées de conservation
+import json  # noqa: E402
+import zipfile  # noqa: E402
+con.execute("DELETE FROM login_attempts")
+anon = Browser("192.0.2.80")
+check("Qui est responsable" in anon.get("/confidentialite").text and "/confidentialite" in anon.get("/login").text, "page publique")
+adm = Browser("198.51.100.1")
+adm.login("chef", url="/admin/login")
+adm.post("/admin/invitations", email="ida@exemple.ch", hours="24")
+link = re.search(r"/invite/[\w-]+", adm.get("/admin").text)[0]
+fields = dict(step="account", username="ida", email="ida@exemple.ch", password=PW, password2=PW)
+check(anon.post(link, **fields).status_code == 400, "inscription refusée sans accepter les conditions")
+SECRET["ida"] = re.search(r"<code>(\w+)</code>", anon.post(link, **fields, terms="1").text)[1]
+anon.post(link, step="2fa", code=pyotp.TOTP(SECRET["ida"]).now())
+ida = one("SELECT id FROM users WHERE username='ida'")
+check(one("SELECT terms FROM users WHERE id=?", ida) == S.TERMS and one("SELECT terms_at FROM users WHERE id=?", ida), "accord enregistré")
+check(one("SELECT COUNT(*) FROM invites WHERE used_by=? AND COALESCE(p_pw_hash, p_secret, enrol) IS NOT NULL", ida) == 0, "invitation : secrets effacés")
+i = Browser("192.0.2.81")
+i.login("ida")
+con.execute("UPDATE users SET terms=0 WHERE id=?", (ida,))
+check(i.get("/clients").location == "/compte/conditions" and "accepte les conditions" in i.get("/compte/conditions").text, "compte existant : accord demandé")
+check(i.post("/clients/new", name="Théâtre").location == "/clients", "un formulaire déjà ouvert s'enregistre")
+check(i.get("/export/tout").status_code == 200 and "Confirmer" in i.get("/compte/supprimer").text, "sans accord : reprendre ou supprimer ses données")
+i.post("/compte/conditions")
+check(i.inside(), "accord donné")
+
+frais = dict(exp_date="2026-03-01", amount="10", category="autre", description="Cordes")
+receipts = lambda: [f for _, _, fs in os.walk(A.user_receipts(ida)) for f in fs]  # noqa: E731
+pdf = lambda: (io.BytesIO(b"%PDF-1.4 test"), "recu.pdf")  # noqa: E731
+i.post("/frais/new", **frais, receipt=pdf())
+with zipfile.ZipFile(io.BytesIO(i.get("/export/tout").data)) as z:
+    data, acc = json.loads(z.read("comptabilite.json")), z.read("compte.json").decode()
+    check(data["clients"][0]["name"] == "Théâtre" and len(data["expenses"]) == 1 and "justificatifs/2026/03/" in " ".join(z.namelist()), "export complet")
+    hidden = [v for v in con.execute("SELECT pw_hash, totp_secret, recovery FROM users WHERE id=?", (ida,)).fetchone()]
+    check("ida@exemple.ch" in acc and "192.0.2.81" in acc and not any(h in acc for h in hidden) and "pw_hash" not in acc, "compte sans secrets")
+i.post("/frais/1", **frais, receipt=pdf())
+check(len(receipts()) == 1, "justificatif remplacé : l'ancien est effacé")
+i.post("/frais/1", delete="1")
+check(not receipts(), "frais supprimé : son justificatif aussi")
+
+mails.clear()
+check("Confirmer" in i.post("/compte/supprimer").text and one("SELECT COUNT(*) FROM users WHERE id=?", ida), "suppression : confirmation d'abord")
+check(i.post("/compte/supprimer", confirm_code="000000").status_code == 200 and os.path.isdir(A.user_dir(ida)), "mauvais code : rien ne change")
+check(i.post("/compte/supprimer", confirm_code=code("ida")).location == "/login" and not i.inside(), "compte supprimé")
+check([m[0] for m in mails] == ["ida@exemple.ch"] and not os.path.exists(A.user_dir(ida)), "message envoyé, données retirées")
+for t, col in (("users", "id"), ("sessions", "user_id"), ("events", "user_id"), ("passkeys", "user_id"), ("invites", "used_by")):
+    check(one(f"SELECT COUNT(*) FROM {t} WHERE {col}=?", ida) == 0, f"plus rien dans {t}")
+check(one("SELECT COUNT(*) FROM events WHERE detail LIKE '%ida@%'") == 0, "ni son adresse dans le journal")
+check(A.os.path.isdir(A.user_dir(uid)) and Browser().login("zoe").status_code == 302, "les autres comptes ne changent pas")
+
+gone = os.path.join(A.DATA_DIR, "deleted")
+kept = os.listdir(gone)
+stamp = lambda days: time.strftime("%Y%m%d-%H%M%S", time.localtime(time.time() - days * 86400))  # noqa: E731
+recent = f"9-recent-{stamp(29)}"
+for name in (f"8-vieux-{stamp(31)}", recent, "a-garder"):
+    os.makedirs(os.path.join(gone, name, "justificatifs"))
+con.execute("INSERT INTO invites (token_hash, created, expires, email) VALUES ('x', 1, 1, 'vieux@exemple.ch')")
+con.execute("INSERT INTO invites (token_hash, created, expires, email) VALUES ('y', ?, 0, 'annulee@exemple.ch')", (int(time.time()),))
+logfile = os.path.join(A.DATA_DIR, "security.log")
+text = open(logfile, encoding="utf-8").read()
+day = lambda days: time.strftime("%Y-%m-%d", time.localtime(time.time() - days * 86400))  # noqa: E731
+with open(logfile, "w", encoding="utf-8") as f:
+    f.write(f"{day(91)} 10:00:00,000 WARNING ip=vieille\ntrace vieille\n{day(89)} 10:00:00,000 WARNING ip=recente\ntrace recente\n{text}")
+with A.app.app_context():
+    S.purge(A.auth_db())
+S.log.warning("après le ménage")
+text = open(logfile, encoding="utf-8").read()
+check(sorted(os.listdir(gone)) == sorted([*kept, recent, "a-garder"]), "effacé après 30 jours, pas avant")
+check([r[0] for r in con.execute("SELECT email FROM invites WHERE email LIKE '%@exemple.ch' AND used_at IS NULL")] == ["annulee@exemple.ch"], "vieille invitation effacée")
+check("vieille" not in text and "trace recente" in text and "après le ménage" in text, "journal technique : 90 jours")
 print("OK : sécurité du mode en ligne vérifiée")

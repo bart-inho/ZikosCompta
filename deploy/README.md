@@ -73,6 +73,28 @@ Il te faut : un Raspberry Pi ou un VPS sous Debian, un nom de domaine (géré ch
    puis copie la ligne `public key` dans `/etc/zikos-backup.pub` sur le Pi. Test : `sudo /etc/cron.daily/zikos-backup`.
    Copie hors du Pi (facultatif) : un remote rclone nommé `kdrive` (`sudo rclone config`, WebDAV ou autre). kDrive garde alors 30 jours de sauvegardes, le Pi seulement 3 (30 sans kDrive).
 
+10. **Données personnelles** : tu héberges la compta d'autres personnes, et les données de leurs clients. Ajoute à `/etc/zikos.env`
+   ce que la page publique `/confidentialite` doit dire (obligation d'informer, art. 19 LPD), puis redémarre `zikos` :
+
+   ```
+   ZIKOS_OPERATOR="Prénom Nom, adresse postale"
+   ZIKOS_CONTACT=toi@exemple.ch
+   ZIKOS_HOSTING="Infomaniak Network SA, Genève (Suisse) : serveur, e-mails et sauvegardes"
+   ```
+
+   - **Conditions** : `templates/_terms.html` sert de contrat de sous-traitance (art. 9 LPD). Relis-le, c'est toi qu'il engage. Chaque
+     compte l'accepte à l'inscription, ou à sa prochaine visite. Après un changement de fond, augmente `TERMS` dans `security.py`.
+   - **Durées** : l'app efface seule les journaux (90 jours), les invitations et les comptes supprimés (30 jours). kDrive garde aussi
+     les sauvegardes effacées dans sa corbeille, jusqu'à un an selon l'offre : règle-la sur 30 jours (Paramètres de la corbeille),
+     sinon la durée de 60 jours annoncée est fausse.
+   - **Demande d'une personne** : réponds dans les 30 jours. Tout est dans Réglages → Mes données. Si elle n'a plus accès à son compte,
+     vérifie d'abord son identité, puis `manage.py reset` ou `manage.py delete`. Si elle figure dans la compta d'un utilisateur, transmets-lui la demande.
+   - **Compte supprimé par erreur** : ses fichiers sont 30 jours dans `/var/lib/zikos/data/deleted/`.
+   - **Restauration** : une sauvegarde contient les comptes supprimés depuis. Supprime-les de nouveau.
+   - **Fuite ou perte de données** : préviens vite les utilisateurs touchés (ce sont eux les responsables des données de leurs
+     clients). Si le risque est élevé pour les personnes, annonce-la aussi au PFPDT dès que possible (art. 24 LPD, formulaire sur edoeb.admin.ch).
+   - **Ancien serveur** : après un déménagement, efface sa copie des données dès que le nouveau marche et que ses sauvegardes sont vérifiées.
+
 **Déménager vers un autre serveur** : fais les étapes 1 à 3 sur le nouveau, sans démarrer `zikos`. Les deux serveurs ne
 doivent jamais écrire en même temps, ni envoyer leurs sauvegardes dans le même dossier kDrive (même nom de fichier, la
 dernière écrase l'autre).

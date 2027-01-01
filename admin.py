@@ -143,7 +143,9 @@ def init_app(app, get_db, user_dir):
             security.send_mail(None, email, "Invitation à ZikosCompta",
                                f"Bonjour,\n\nTu es invité·e à créer un compte ZikosCompta. Le lien est valable {hours} h "
                                f"et ne sert qu'une fois :\n\n{link}\n\nPrévois une application d'authentification "
-                               "(Aegis, 2FAS, Google ou Microsoft Authenticator…).\n")
+                               "(Aegis, 2FAS, Google ou Microsoft Authenticator…).\n\n"
+                               f"Ton adresse ne sert qu'à cette invitation. Sans inscription, elle est effacée dans les 90 jours : "
+                               f"{security.site_url()}/confidentialite\n")
             flash("Invitation envoyée par e-mail.")
         else:
             flash("Invitation créée : copie le lien ci-dessous et envoie-le à une seule personne.")

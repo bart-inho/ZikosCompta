@@ -135,6 +135,19 @@
   </div>
 </form>
 
+<div class="card">
+  <h3>Mes données</h3>
+  <p class="muted">Tout ce que l'app contient sur toi : compta et clients en JSON, justificatifs{{ ', connexions' if not local }}. Utile pour
+    changer d'outil. Pour la fiduciaire, prends plutôt l'archive annuelle ci-dessus.</p>
+  <p class="actions"><a class="btn light" href="{{ url_for('export_all') }}">⬇ Télécharger toutes mes données</a>
+    {% if not local %}<a class="btn light" href="{{ url_for('privacy') }}">Confidentialité</a>{% endif %}</p>
+  {% if not local %}
+  <p class="muted">Supprimer le compte efface aussi tes factures et justificatifs. La loi te demande de les garder 10 ans :
+    télécharge d'abord chaque archive annuelle.</p>
+  <p><a class="btn danger" href="{{ url_for('account_delete') }}">Supprimer mon compte</a></p>
+  {% endif %}
+</div>
+
 <form method="post" action="{{ url_for('import_clubdesk') }}" enctype="multipart/form-data" class="card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <h3>Importer depuis ClubDesk</h3>

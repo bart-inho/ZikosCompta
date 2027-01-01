@@ -24,7 +24,7 @@
   {% if not closed %}<p class="actions">
     <button>Enregistrer</button>
     {% if not (e and e.id) %}<button name="again" value="1" class="light">Enregistrer + nouvelle</button>{% endif %}
-    {% if e and e.id %}<button name="delete" value="1" class="danger" formnovalidate data-confirm="Supprimer cette recette ?">Supprimer</button>{% endif %}
+    {% if e and e.id %}<button name="delete" value="1" class="danger" formnovalidate data-confirm="Supprimer cette recette{{ ' et son justificatif' if e.receipt and not local }} ?">Supprimer</button>{% endif %}
   </p>{% endif %}
   </fieldset>
 </form>

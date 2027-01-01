@@ -152,6 +152,9 @@ Déploiement en ligne :
   - I20 Les gabarits échappent les saisies ; `Markup` ne sert qu'aux QR codes générés. Enforced: `app.py` `qr_svg`, `invite`.
   - I21 La CSP interdit les scripts en ligne et externes. Enforced: `security.py` `headers`.
   - I38 Les pages qui calculent un exercice refusent une année hors de 2000 à 2100. Enforced: `app.py` `index`, `report`, `report_pdf`, `export_year`.
+  - I55 Supprimer son compte exige `passkeys.confirm` et envoie un message ; les données restent récupérables 30 jours.
+    Enforced: `app.py` `account_delete`, `delete_account`.
+  - I56 L'archive de toutes ses données ne contient ni hachage, ni clé 2FA, ni code de secours, ni jeton. Enforced: `app.py` `ACCOUNT_EXPORT`.
 - sinks: SQL, HTML, PDF, QR-facture, archive ZIP
 
 ### S5 Fichiers envoyés
@@ -163,6 +166,7 @@ Déploiement en ligne :
   - I23 L'extension vient du contenu réel, jamais du nom envoyé. Enforced: `security.py` `save_receipt`, `_sniff`.
   - I24 Un justificatif est écrit et lu seulement dans le dossier du compte, sans écrasement.
     Enforced: `security.py` `save_receipt`, `app.py` `receipt`, `export_year`.
+  - I57 Seul un fichier du dossier du compte peut être effacé avec sa pièce. Enforced: `app.py` `drop_receipt`.
   - I52 Un compte garde au plus 1 Go de justificatifs. Enforced: `security.py` `save_receipt`.
 - sinks: système de fichiers, réponse servie au navigateur
 
@@ -201,6 +205,7 @@ Déploiement en ligne :
   - I34 La sauvegarde est chiffrée avec une clé publique ; la clé privée n'est pas sur le serveur. Enforced: `deploy/zikos-backup` `age`.
   - I37 Les anciennes sauvegardes ne sont effacées qu'après une sauvegarde du jour réussie, et tout échec est signalé.
     Enforced: `deploy/zikos-backup` `set -euo pipefail`, `finish`.
+  - I58 Journaux, invitations et comptes supprimés sont effacés à la fin de leur durée de conservation. Enforced: `security.py` `purge`.
   - I35 Le SMTP est toujours chiffré avec un certificat vérifié. Enforced: `mailer.py` `send`.
   - I43 Sans Cloudflare, nginx remplace les en-têtes `X-Forwarded-*` du visiteur, ne répond qu'au nom de domaine
     et refuse `/admin`. Enforced: `deploy/https.sh`.
