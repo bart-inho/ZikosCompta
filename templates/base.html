@@ -9,6 +9,7 @@
 {%- elif name == 'users' %}<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-4 3-6 7-6s7 2 7 6"/><path d="M16 4.5a3.5 3.5 0 010 7M22 20c0-3-2-5-5-5.7"/>
 {%- elif name == 'chart' %}<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>
 {%- elif name == 'gear' %}<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>
+{%- elif name == 'cup' %}<path d="M4 9h13v7a4 4 0 01-4 4H8a4 4 0 01-4-4z"/><path d="M17 10h1.5a2.5 2.5 0 010 5H17M8 3v3M13 3v3"/>
 {%- elif name == 'out' %}<path d="M9 21H4V3h5M16 17l5-5-5-5M21 12H9"/>
 {%- endif -%}
 </svg>
@@ -51,6 +52,7 @@
     <a href="{{ url_for('settings_page') }}" class="{{ 'active' if ep == 'settings_page' }}">{{ icon('gear') }}Réglages</a>
   </nav>
   <div class="spacer"></div>
+  <a class="support" href="https://paypal.me/bartanhorn" target="_blank" rel="noopener noreferrer">{{ icon('cup') }}Soutiens moi ! &lt;3</a>
   <form method="post" action="{{ url_for('logout') }}" class="logout"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button>{{ icon('out') }}{{ 'Changer de profil' if local else 'Déconnexion' }}</button></form>
 </aside>
 <div class="content">
