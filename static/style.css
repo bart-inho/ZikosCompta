@@ -229,3 +229,10 @@ i.inc, .hbar.inc i { background:var(--accent); } i.cost, .hbar.cost i { backgrou
 }
 fieldset { border:0; padding:0; margin:0; min-width:0; }
 fieldset:disabled :is(input,select), select:disabled { opacity:.6; cursor:not-allowed; }
+
+/* ---------- page de confidentialité ---------- */
+.prose { max-width:760px; margin:0 auto; padding:32px 20px 48px; }
+.prose h2 { margin:28px 0 8px; }
+.prose td { vertical-align:top; }
+.check { display:flex; gap:10px; align-items:flex-start; font-weight:400; }
+.check input { width:auto; margin-top:3px; }

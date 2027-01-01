@@ -7,6 +7,8 @@ Variables d'environnement :
   ZIKOS_PROXIES=n   nombre de proxys de confiance devant l'app (nginx = 1)
   ZIKOS_LOCAL=1     logiciel sur l'ordinateur (zikos.py) : profils sans mot de passe ni 2FA,
                     pas d'invitations ni de passkeys, pas de déconnexion automatique
+  ZIKOS_OPERATOR, ZIKOS_CONTACT, ZIKOS_HOSTING  page de confidentialité : qui exploite le site, son adresse
+                    e-mail, son hébergeur (voir deploy/README.md, étape 10)
   ZIKOS_SMTP_*      envoi des alertes de sécurité par e-mail (voir mailer.py)
 
 Sessions : le cookie ne contient qu'un jeton ; la table `sessions` dit s'il est encore valable. On peut donc
@@ -20,6 +22,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import time
 from collections import defaultdict, deque
@@ -46,6 +49,8 @@ RECEIPTS_MAX = 1024 ** 3        # 1 Go de justificatifs par compte
 LOGIN_FAIL_IP = (5, 15 * 60)    # 5 échecs / 15 min / IP
 LOGIN_FAIL_USER = (20, 3600)    # 20 échecs / h / compte (toutes IP) : jamais de blocage de tout le site
 EVENTS_KEEP = 90 * 86400        # journal des connexions (IP, appareil) : 90 jours
+DELETED_KEEP = 30 * 86400       # compte supprimé : récupérable 30 jours, puis effacé (les sauvegardes expirent aussi)
+TERMS = 1                       # version de templates/_terms.html : l'augmenter redemande l'accord de chaque compte
 GLOBAL_RATE = (240, 60)         # 240 requêtes / min / IP
 DUMMY_HASH = generate_password_hash("dummy-password-for-timing")
 
@@ -79,7 +84,9 @@ CREATE TABLE IF NOT EXISTS passkeys (
 # email : adresse des alertes ; must_change : nouveau mot de passe exigé avant de continuer
 ADDED_COLUMNS = {
     "users": {"role": "TEXT NOT NULL DEFAULT 'user'", "email": "TEXT", "created": "INTEGER",
-              "disabled": "INTEGER NOT NULL DEFAULT 0", "must_change": "INTEGER NOT NULL DEFAULT 0"},
+              "disabled": "INTEGER NOT NULL DEFAULT 0", "must_change": "INTEGER NOT NULL DEFAULT 0",
+              # version des conditions acceptées (TERMS), et quand
+              "terms": "INTEGER NOT NULL DEFAULT 0", "terms_at": "INTEGER"},
     "login_attempts": {"username": "TEXT"},
     # enrol : hash du jeton du navigateur qui a commencé l'inscription (lui seul voit la clé 2FA)
     "invites": {"email": "TEXT", "p_email": "TEXT", "enrol": "TEXT"},
@@ -100,6 +107,7 @@ EVENT_LABELS = {
     "blocked": "Compte bloqué", "unblocked": "Compte débloqué",
     "invited": "Invitation créée", "invite_revoked": "Invitation annulée",
     "mail_failed": "E-mail non envoyé",
+    "terms": "Conditions acceptées", "export": "Toutes les données téléchargées", "account_deleted": "Compte supprimé",
     "maintenance_on": "Maintenance activée", "maintenance_off": "Maintenance terminée",
 }
 
@@ -154,6 +162,41 @@ def set_maintenance(con, on):
     con.commit()
 
 
+def purge(con):
+    """Efface ce qui a dépassé sa durée de conservation : journaux, sessions, invitations, comptes supprimés."""
+    now, data_dir = time.time(), os.path.dirname(auth_path)
+    for sql, age in (("DELETE FROM events WHERE ts<?", EVENTS_KEEP), ("DELETE FROM login_attempts WHERE ts<?", 86400),
+                     ("DELETE FROM sessions WHERE last<?", ABSOLUTE_TIMEOUT), ("DELETE FROM resets WHERE expires<?", 0),
+                     ("DELETE FROM invites WHERE COALESCE(used_at, NULLIF(expires, 0), created)<?", DELETED_KEEP)):
+        con.execute(sql, (int(now - age),))
+    con.commit()
+    root = os.path.join(data_dir, "deleted")
+    for name in os.listdir(root) if os.path.isdir(root) else ():
+        # La date est dans le nom (delete_account) : celle du dossier est la dernière écriture, pas la suppression
+        m = re.search(r"-(\d{8}-\d{6})$", name)
+        if m and time.mktime(time.strptime(m[1], "%Y%m%d-%H%M%S")) < now - DELETED_KEEP:
+            shutil.rmtree(os.path.join(root, name))
+            log.info("Données d'un compte supprimé effacées définitivement")
+    # security.log ne tourne que selon sa taille : sans ceci, ses adresses IP resteraient des années
+    limit = time.strftime("%Y-%m-%d", time.localtime(now - EVENTS_KEEP))
+    for h in log.handlers:
+        h.acquire()
+        try:
+            h.close()  # rouvert à la prochaine ligne
+            for path in (h.baseFilename, *(f"{h.baseFilename}.{i}" for i in range(1, h.backupCount + 1))):
+                if not os.path.exists(path):
+                    continue
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    lines = f.readlines()
+                # Ordre chronologique : tout ce qui suit la première ligne assez récente est gardé (traces d'erreur comprises)
+                first = next((i for i, x in enumerate(lines) if re.match(r"\d{4}-\d\d-\d\d ", x) and x[:10] >= limit), len(lines))
+                if first:
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.writelines(lines[first:])
+        finally:
+            h.release()
+
+
 def init_app(app, data_dir, get_db):
     """Branche toute la sécurité sur l'app Flask. get_db() renvoie la base des comptes (auth.db)."""
     global auth_path
@@ -183,11 +226,15 @@ def init_app(app, data_dir, get_db):
 
     app.jinja_env.globals["csrf_token"] = csrf_token
     app.jinja_env.globals["local"] = LOCAL
+    for k in ("operator", "contact", "hosting"):
+        app.jinja_env.globals[k] = os.environ.get(f"ZIKOS_{k.upper()}", "").strip()
     app.jinja_env.globals["maintenance"] = maintenance
+    app.jinja_env.globals["terms_version"] = TERMS
     app.jinja_env.globals["EVENT_LABELS"] = EVENT_LABELS
     app.jinja_env.filters["device"] = lambda ua: device(ua)[0]
     app.jinja_env.filters["device_type"] = lambda ua: device(ua)[1]
     hits = defaultdict(deque)
+    purged = {"day": None}
 
     @app.before_request
     def guard():
@@ -209,6 +256,14 @@ def init_app(app, data_dir, get_db):
         if ep != "static" and not admin and maintenance():
             # conditional=False : jamais de 304, le corps part toujours avec le code 503
             return send_from_directory(app.static_folder, "maintenance.html", conditional=False), 503
+        today = time.strftime("%Y-%m-%d")
+        if not LOCAL and ep != "static" and purged["day"] != today:  # une fois par jour, à la première visite
+            purged["day"] = today
+            try:
+                purge(get_db())
+            except Exception:  # le ménage ne doit jamais fermer le site
+                get_db().rollback()
+                log.exception("Effacement des données périmées impossible")
         # 2. CSRF sur toute requête qui modifie (login compris)
         if request.method in ("POST", "PUT", "PATCH", "DELETE"):
             sent = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token") or ""
@@ -230,12 +285,16 @@ def init_app(app, data_dir, get_db):
         if row["must_change"] and ep not in ("account_password", "confirm_options", "logout"):
             flash("L'administrateur demande un nouveau mot de passe avant de continuer.")
             return redirect(url_for("account_password"))
+        # GET seulement : un formulaire déjà ouvert s'enregistre encore. Reprendre ou effacer ses données reste possible.
+        if not LOCAL and not admin and not row["must_change"] and row["terms"] < TERMS and request.method == "GET" and ep not in (
+                "account_terms", "export_all", "account_delete"):
+            return redirect(url_for("account_terms"))
 
     def current_session(role):
         """Session valable de ce rôle (ligne de la base), sinon None et le cookie est nettoyé."""
         con, token = get_db(), session.get(SESSION_KEYS[role])
         row = token and con.execute(
-            """SELECT s.*, u.username, u.email, u.must_change FROM sessions s JOIN users u ON u.id=s.user_id
+            """SELECT s.*, u.username, u.email, u.must_change, u.terms FROM sessions s JOIN users u ON u.id=s.user_id
                WHERE s.token_hash=? AND u.role=? AND u.disabled=0""", (_h(token), role)).fetchone()
         now = int(time.time())
         idle = ADMIN_IDLE_TIMEOUT if role == "admin" else IDLE_TIMEOUT
@@ -320,8 +379,9 @@ def init_app(app, data_dir, get_db):
 
 
 # ---------------------------------------------------------------- connexion et sessions
-PUBLIC = ("static", "login", "invite", "reset_password", "passkey_login_options", "passkey_login_verify", "admin_login")
-ONLINE_ONLY = ("invite", "reset_password", "confirm_options", "account_password", "account_email", "account_sessions")
+PUBLIC = ("static", "login", "privacy", "invite", "reset_password", "passkey_login_options", "passkey_login_verify", "admin_login")
+ONLINE_ONLY = ("invite", "reset_password", "confirm_options", "account_password", "account_email", "account_sessions",
+               "privacy", "account_terms", "account_delete")
 SESSION_KEYS = {"user": "sid", "admin": "asid"}  # deux connexions indépendantes dans le même navigateur
 
 

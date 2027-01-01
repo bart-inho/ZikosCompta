@@ -12,6 +12,7 @@
 <main class="auth"><div class="box">
   <div class="brand"><span class="logo">🎷</span>ZikosCompta</div>
   {% if error %}<div class="flash">{{ error }}</div>{% endif %}
+  {% for m in get_flashed_messages() %}<div class="flash" role="status">{{ m }}</div>{% endfor %}
   <div class="flash" id="pk-msg" hidden></div>
   {% if not local %}
   <button type="button" id="pk-login" class="passkey" hidden>🔑 Se connecter avec une passkey</button>
@@ -28,5 +29,6 @@
     <p><button>Se connecter</button></p>
   </form>
   {% if local %}<p class="or"><a href="{{ url_for('login') }}">← Autres profils</a></p>{% endif %}
+  {% if not local %}<p class="or"><a href="{{ url_for('privacy') }}">Confidentialité</a></p>{% endif %}
 </div></main>
 </body></html>

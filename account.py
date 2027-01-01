@@ -68,6 +68,21 @@ def init_app(app, get_db):
                     error = problem or "Confirme avec ta passkey ou ton code."
         return render_template("password.html", error=error), 400 if error else 200
 
+    @app.route("/confidentialite")
+    def privacy():
+        return render_template("privacy.html")
+
+    @app.route("/compte/conditions", methods=["GET", "POST"])
+    def account_terms():
+        """Comptes d'avant ces conditions, ou nouvelle version (security.TERMS)."""
+        con, uid = get_db(), session["uid"]
+        if request.method == "POST":
+            con.execute("UPDATE users SET terms=?, terms_at=? WHERE id=?", (security.TERMS, int(time.time()), uid))
+            security.event(con, "terms", uid)
+            con.commit()
+            return redirect(url_for("index"))
+        return render_template("privacy.html", accept=True)
+
     @app.route("/compte/email", methods=["POST"])
     def account_email():
         con, uid = get_db(), session["uid"]

@@ -5,7 +5,7 @@ Chaque compte a sa propre base et ses propres justificatifs (data/users/<id>/).
   python manage.py add             crée un compte + 2FA (alias : setup)
   python manage.py reset <nom>     (compte ou administrateur) nouveau mot de passe + nouveau 2FA + nouveaux codes de secours (révoque les passkeys)
   python manage.py list            liste les comptes
-  python manage.py delete <nom>    supprime le compte ; ses données sont mises de côté (data/deleted/)
+  python manage.py delete <nom>    supprime le compte ; ses données sont mises de côté 30 jours (data/deleted/), puis effacées
   python manage.py invite [heures] lien d'invitation à usage unique (48 h par défaut, 168 max)
   python manage.py invites         liste les invitations
   python manage.py revoke-invites  annule toutes les invitations non utilisées
@@ -159,18 +159,11 @@ def delete(con, name):
     user = find(con, name)
     if input(f"Supprimer le compte « {name} » ? Retape son nom pour confirmer : ").strip() != name:
         sys.exit("Annulé.")
-    src = A.user_dir(user["id"])
-    if os.path.exists(src):
-        dest_root = os.path.join(A.DATA_DIR, "deleted")
-        os.makedirs(dest_root, exist_ok=True)
-        dest = os.path.join(dest_root, f"{user['id']}-{name}-{time.strftime('%Y%m%d-%H%M%S')}")
-        os.replace(src, dest)
-        print(f"Données mises de côté dans {dest}")
-    for t in ("passkeys", "sessions", "events", "resets"):
-        con.execute(f"DELETE FROM {t} WHERE user_id=?", (user["id"],))
     revoke_admin_links(con, user)
-    con.execute("DELETE FROM users WHERE id=?", (user["id"],))
-    con.commit()
+    dest = A.delete_account(con, user)
+    if dest:
+        print(f"Données mises de côté dans {dest}")
+        print("En ligne, l'app les efface définitivement après 30 jours.")
     print("Compte supprimé.")
 
 

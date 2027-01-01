@@ -28,6 +28,8 @@
   {% for m in get_flashed_messages() %}<div class="flash" role="status">{{ m }}</div>{% endfor %}
   {% if maintenance() %}<div class="flash" role="status">🚧 Site en maintenance : les utilisateurs voient la page de maintenance.</div>{% endif %}
   {% if not mail %}<div class="flash" role="status">L'envoi d'e-mails n'est pas configuré (ZIKOS_SMTP_HOST) : aucune alerte de sécurité ne part.</div>{% endif %}
+  {% if not (operator and contact) %}<div class="flash" role="status">La page de confidentialité ne dit pas qui exploite le site :
+    remplis ZIKOS_OPERATOR et ZIKOS_CONTACT (deploy/README.md, étape 10).</div>{% endif %}
   {% if link %}<div class="card"><label for="link">Lien à usage unique, affiché une seule fois</label>
     <input id="link" readonly value="{{ link }}"></div>{% endif %}
   {% block content %}{% endblock %}

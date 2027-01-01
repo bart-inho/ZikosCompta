@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<title>Confidentialité – ZikosCompta</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<main class="prose">
+  {% if accept %}<h1>Tes données sur ZikosCompta</h1>
+  <p>Voici comment tes données et celles de tes clients sont traitées. Lis cette page, puis accepte les conditions en bas pour continuer.</p>
+  {% else %}<p><a href="{{ url_for('index') }}">← ZikosCompta</a></p>
+  <h1>Confidentialité</h1>{% endif %}
+
+  <h2>Qui est responsable</h2>
+  <p>{{ operator or "L'administrateur de ce site" }}{% if contact %}, <a href="mailto:{{ contact }}">{{ contact }}</a>{% endif %}.
+    Écris-lui pour toute question sur tes données.</p>
+
+  <h2>Ce qui est enregistré, et combien de temps</h2>
+  <table class="stack">
+    <tr class="hd"><th>Données</th><th>Pourquoi</th><th>Durée</th></tr>
+    <tr><td data-l="Données">Compte : nom d'utilisateur, e-mail, mot de passe et codes de secours (illisibles, hachés), clé 2FA, passkeys</td>
+      <td data-l="Pourquoi">Te connecter et t'alerter</td><td data-l="Durée">Jusqu'à la suppression du compte</td></tr>
+    <tr><td data-l="Données">Comptabilité : tes coordonnées, IBAN, clients, factures, frais, justificatifs</td>
+      <td data-l="Pourquoi">Le service lui-même</td><td data-l="Durée">Jusqu'à ce que tu les effaces ou supprimes ton compte</td></tr>
+    <tr><td data-l="Données">Connexions et changements importants : date, adresse IP, appareil</td>
+      <td data-l="Pourquoi">Repérer et comprendre un accès abusif</td><td data-l="Durée">90 jours</td></tr>
+    <tr><td data-l="Données">Adresse e-mail d'une personne invitée</td>
+      <td data-l="Pourquoi">Envoyer l'invitation</td><td data-l="Durée">90 jours au plus sans inscription</td></tr>
+    <tr><td data-l="Données">Sauvegardes chiffrées de tout ce qui précède, sauf le journal technique</td>
+      <td data-l="Pourquoi">Restaurer après une panne</td><td data-l="Durée">60 jours au plus</td></tr>
+  </table>
+  <p>Un compte supprimé reste récupérable 30 jours en cas d'erreur, puis ses données sont effacées du serveur. Les dernières
+    sauvegardes qui le contiennent disparaissent dans les 60 jours suivant la suppression.</p>
+  <p>Ces traitements servent à fournir le service que tu demandes et à le garder sûr. Il n'y a ni publicité, ni mesure d'audience,
+    ni profilage, ni décision automatisée.</p>
+
+  <h2>Qui y a accès</h2>
+  <ul>
+    <li>Toi, et personne parmi les autres comptes.</li>
+    <li>L'exploitant du site : son espace d'administration montre ton nom, ton e-mail et tes connexions, pas ta comptabilité.
+      Comme il gère le serveur, il pourrait techniquement ouvrir les fichiers.</li>
+    <li>L'hébergeur : {{ hosting or "demande son nom et son pays à l'administrateur" }}.</li>
+  </ul>
+  <p>L'app n'envoie tes données à personne d'autre. Les alertes partent à l'adresse e-mail que tu as choisie, chez ton propre fournisseur.</p>
+
+  <h2>Cookies</h2>
+  <p>Un seul, indispensable à la connexion. Il ne te suit pas ailleurs, donc pas de bandeau à accepter.</p>
+
+  <h2>Tes droits</h2>
+  <ul>
+    <li><b>Consulter et emporter</b> : Réglages → Mes données → « Télécharger toutes mes données ».</li>
+    <li><b>Corriger</b> : directement dans l'app.</li>
+    <li><b>Effacer</b> : Réglages → Mes données → « Supprimer mon compte ».</li>
+    <li><b>Pour le reste</b> (t'opposer, limiter, poser une question), écris à l'exploitant. Il répond dans les 30 jours.</li>
+  </ul>
+  <p>Tu peux aussi t'adresser au Préposé fédéral à la protection des données et à la transparence (PFPDT,
+    <a href="https://www.edoeb.admin.ch" rel="noreferrer">edoeb.admin.ch</a>) ou, si le RGPD s'applique à toi, à l'autorité de ton pays.</p>
+  <p>Si tu figures dans la compta d'un·e musicien·ne (client, fournisseur), adresse-toi d'abord à cette personne : c'est elle qui décide de ces données.</p>
+
+  {% include "_terms.html" %}
+
+  {% if accept %}
+  <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <p><button>J'ai lu et j'accepte les conditions</button></p></form>
+  <p class="muted">Tu ne veux pas accepter ? Tu peux <a href="{{ url_for('export_all') }}">télécharger toutes tes données</a>
+    et <a href="{{ url_for('account_delete') }}">supprimer ton compte</a>.</p>
+  {% else %}<p class="muted">Version {{ terms_version }} des conditions.</p>{% endif %}
+</main>
+</body></html>

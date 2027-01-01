@@ -83,6 +83,7 @@ Comptes en ligne de commande : `python manage.py` (ajout, invitation, réinitial
 | Changement d'IBAN, de coordonnées, de mot de passe | libre | confirmé par passkey (sinon code 2FA), alerte par e-mail |
 | Maintenance (site fermé aux utilisateurs) | non | bouton dans `/admin` ou `manage.py maintenance on` |
 | Déconnexion auto | non | après 30 min d'inactivité |
+| Données personnelles | tout reste sur l'ordinateur | page `/confidentialite`, suppression du compte dans Réglages |
 
 Le mode local est activé par `ZIKOS_LOCAL=1` (fait par `zikos.py`). Toutes les autres fonctionnalités sont communes.
 Dans les deux modes, chaque profil ou compte a sa propre base de données. En local, le serveur n'écoute que sur
